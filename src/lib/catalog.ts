@@ -1,4 +1,5 @@
 import { getMeta, setMeta, type StockDb } from './db';
+import { barcodeVariants } from './barcode';
 
 export interface CatalogRow {
   product_id: string;
@@ -68,11 +69,13 @@ export async function catalogSize(db: StockDb): Promise<number> {
   return db.count('products');
 }
 
-/** Barcode (or product id typed by hand) -> product, fully local. */
+/** Barcode (or product id typed by hand) -> product, fully local. Tries UPC/EAN spellings of the same code. */
 export async function lookupLocal(db: StockDb, input: string) {
   const code = input.trim();
   if (!code) return null;
-  const hit = await db.get('barcodes', code);
-  const pid = hit?.product_id ?? code;
-  return (await db.get('products', pid)) ?? null;
+  for (const v of barcodeVariants(code)) {
+    const hit = await db.get('barcodes', v);
+    if (hit) return (await db.get('products', hit.product_id)) ?? null;
+  }
+  return (await db.get('products', code)) ?? null;
 }

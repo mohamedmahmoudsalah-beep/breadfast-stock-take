@@ -55,6 +55,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
   const links = [
     { href: '/', label: ar.home, show: true },
     { href: '/count/', label: 'الجرد', show: true },
+    { href: '/recount/', label: 'قايمة الجولة', show: true },
     { href: '/sessions/', label: 'الجلسات', show: staff },
     { href: '/products/', label: 'المنتجات', show: staff },
     { href: '/admin/users/', label: ar.users, show: profile.role === 'admin' },
@@ -69,31 +70,31 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
   return (
     <div className="min-h-screen bg-mist text-ink">
       <header className="sticky top-0 z-10 bg-brand pt-[env(safe-area-inset-top)] text-white shadow-sm">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3">
+        <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="" className="h-10 w-10 rounded-xl" />
+          <img src="/logo.png" alt="" className="h-9 w-9 rounded-xl" />
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-base font-bold">{profile.name}</p>
+            <p className="truncate text-sm font-bold">{profile.name}</p>
             <p className="text-xs text-white/80">{t(roleLabel[profile.role])}</p>
           </div>
-          <button onClick={toggleLang} aria-label="language" className="h-12 w-12 rounded-xl bg-white/15 text-sm font-extrabold hover:bg-white/25">
+          <button onClick={toggleLang} aria-label="language" className="h-10 w-10 rounded-xl bg-white/15 text-xs font-extrabold hover:bg-white/25">
             {lang === 'ar' ? 'EN' : 'عربي'}
           </button>
-          <button onClick={toggleDark} aria-label="dark mode" className="h-12 w-12 rounded-xl bg-white/15 text-lg hover:bg-white/25">
+          <button onClick={toggleDark} aria-label="dark mode" className="h-10 w-10 rounded-xl bg-white/15 text-base hover:bg-white/25">
             {dark ? '☀️' : '🌙'}
           </button>
-          <button onClick={logout} className="h-12 rounded-xl bg-white/15 px-3 text-sm font-bold hover:bg-white/25">
+          <button onClick={logout} className="h-10 rounded-xl bg-white/15 px-3 text-xs font-bold hover:bg-white/25">
             {t(ar.signOut)}
           </button>
         </div>
-        <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-3 pb-2">
+        <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-2 pb-1.5">
           {links.map((l) => {
             const active = l.href === '/' ? path === '/' : path.startsWith(l.href.replace(/\/$/, ''));
             return (
               <Link
                 key={l.href}
                 href={l.href}
-                className={`flex h-12 shrink-0 items-center rounded-xl px-4 text-base font-bold ${active ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/15'}`}
+                className={`flex h-10 shrink-0 items-center rounded-xl px-3 text-sm font-bold ${active ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/15'}`}
               >
                 {t(l.label)}
               </Link>
@@ -102,7 +103,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
         </nav>
         <div className="mx-auto max-w-5xl px-4 pb-2"><SyncBadge compact /></div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+      <main className="mx-auto max-w-5xl px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:py-6">
         {allowed ? children : <p className="rounded-2xl bg-white p-6 text-center text-lg font-bold">{t('مش مسموحلك تفتح الصفحة دي.')}</p>}
       </main>
     </div>

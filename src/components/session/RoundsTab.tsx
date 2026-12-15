@@ -1,24 +1,27 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Btn, ErrorBox, card, fmt } from '../ui';
+import { Btn, ErrorBox, ProgressBar, card, fmt } from '../ui';
 import { usePrefs } from '../Prefs';
 import { supabase } from '@/lib/supabase';
-import { distributeByCategory, recountCandidates, type ResultRow } from '@/lib/calc';
+import { distributeByCategory, recountSelection, type ResultRow } from '@/lib/calc';
 import { fetchAll } from '@/lib/results';
 
 interface Counter { id: string; name: string }
 interface Cmp { product_id: string; name: string; round_no: number; qty: number }
+interface Conflict { product_id: string; name: string; internal_category: string | null; counter_name: string; qty: number }
+interface RoundStatus { total: number; done: number; locked: { product_id: string; held_by: string }[] }
 
 export function RoundsTab({
   sessionId, branchId, round, closed, rows, onChanged,
 }: { sessionId: string; branchId: string; round: number; closed: boolean; rows: ResultRow[]; onChanged: () => void }) {
   const { t } = usePrefs();
-  const [notCounted, setNotCounted] = useState(true);
-  const [withVariance, setWithVariance] = useState(true);
+  const [pick, setPick] = useState({ increase: true, decrease: true, missingSys: true, notCounted: true });
+  const [status, setStatus] = useState<RoundStatus | null>(null);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [counters, setCounters] = useState<Counter[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [assign, setAssign] = useState(true);
+  const [assign, setAssign] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [cmp, setCmp] = useState<Cmp[]>([]);
@@ -43,13 +46,41 @@ export function RoundsTab({
       .catch(() => undefined);
   }, [sessionId, round]);
 
-  const candidates = useMemo(() => recountCandidates(rows, { notCounted, withVariance }), [rows, notCounted, withVariance]);
+  const candidates = useMemo(() => recountSelection(rows, pick), [rows, pick]);
+  const nOf = (st: ResultRow['status']) => rows.filter((r) => r.status === st).length;
+
+  // live status of the running round + conflicts (two people saved the same product)
+  useEffect(() => {
+    if (round < 2) return;
+    let stop = false;
+    const tick = async () => {
+      const [st, cf] = await Promise.all([
+        supabase.rpc('recount_state', { p_session: sessionId }),
+        supabase.rpc('round_conflicts', { p_session: sessionId }),
+      ]);
+      if (stop) return;
+      const state = (st.data ?? { total: 0, done_total: 0, locked: [] }) as { total: number; done_total: number; locked: { product_id: string; held_by: string }[] };
+      setStatus({ total: Number(state.total), done: Number(state.done_total), locked: state.locked });
+      setConflicts(((cf.data ?? []) as Conflict[]).map((c) => ({ ...c, qty: Number(c.qty) })));
+    };
+    void tick();
+    const id = setInterval(() => void tick(), 10_000);
+    return () => { stop = true; clearInterval(id); };
+  }, [sessionId, round]);
+
+  async function resolve(productId: string, qty: number) {
+    const { error } = await supabase.rpc('resolve_conflict', { p_session: sessionId, p_product: productId, p_qty: qty });
+    if (error) return setErr(error.message);
+    setConflicts((c) => c.filter((x) => x.product_id !== productId));
+    onChanged();
+  }
 
   async function start() {
     if (!candidates.length) return;
     if (!window.confirm(`${t('هتبدأ الجولة')} ${round + 1} ${t('بـ')} ${candidates.length} ${t('صنف. الجاردين هيشوفوا القايمة بس. متأكد؟')}`)) return;
     setBusy(true); setErr(null);
-    const items = assign ? distributeByCategory(candidates, [...chosen]) : candidates.map((c) => ({ product_id: c.product_id, assigned_to: null }));
+    const kindOf = new Map(candidates.map((c) => [c.product_id, c.kind]));
+    const items = (assign ? distributeByCategory(candidates, [...chosen]) : candidates.map((c) => ({ product_id: c.product_id, assigned_to: null }))).map((x) => ({ ...x, kind: kindOf.get(x.product_id) }));
     const { error } = await supabase.rpc('start_next_round', { p_session: sessionId, p_items: items });
     setBusy(false);
     if (error) return setErr(error.message);
@@ -84,9 +115,20 @@ export function RoundsTab({
       <div className={`${card} space-y-4`}>
         <h2 className="text-xl font-extrabold">{t('ابعت للجرد التاني')} <span dir="ltr" className="text-brand">(R{round} → R{round + 1})</span></h2>
         {closed ? <ErrorBox>{t('الجلسة مقفولة.')}</ErrorBox> : null}
-        <label className="flex min-h-12 items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand" checked={notCounted} onChange={(e) => setNotCounted(e.target.checked)} /><span className="font-semibold">{t('الأصناف اللي ما اتجردتش')}</span></label>
-        <label className="flex min-h-12 items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand" checked={withVariance} onChange={(e) => setWithVariance(e.target.checked)} /><span className="font-semibold">{t('الأصناف اللي فيها فرق (زيادة / نقص / مجرود بدون سيستم)')}</span></label>
-        <label className="flex min-h-12 items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand" checked={assign} onChange={(e) => setAssign(e.target.checked)} /><span className="font-semibold">{t('وزّع على الجاردين حسب الكاتيجوري')}</span></label>
+        <p className="text-sm text-ink/70">{t('اختار اللي عاوز الجاردين يجرّدوه تاني. هيظهر لهم في قايمة مقسّمة بالكاتيجوري.')}</p>
+        {([
+          ['increase', t('زيادات'), nOf('increase')],
+          ['decrease', t('نواقص'), nOf('decrease')],
+          ['missingSys', t('مجرود وملوش سيستم'), nOf('missing_sys')],
+          ['notCounted', t('لسه ما اتجردش'), nOf('not_counted')],
+        ] as const).map(([k, label, n]) => (
+          <label key={k} className="flex min-h-14 items-center gap-3 rounded-xl bg-mist px-3">
+            <input type="checkbox" className="h-6 w-6 accent-brand" checked={pick[k]} onChange={(e) => setPick({ ...pick, [k]: e.target.checked })} />
+            <span className="flex-1 font-bold">{label}</span>
+            <span dir="ltr" className="rounded-full bg-white px-3 py-0.5 font-extrabold text-brand">{fmt(n, 0)}</span>
+          </label>
+        ))}
+        <label className="flex min-h-12 items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand" checked={assign} onChange={(e) => setAssign(e.target.checked)} /><span className="font-semibold">{t('خصّص كل كاتيجوري لجارد (اختياري)')}</span></label>
         {assign ? (
           <div className="grid gap-1 sm:grid-cols-2">
             {counters.length === 0 ? <p className="text-sm text-ink/60">{t('مفيش جاردين مضافين على الفرع. القايمة هتظهر للكل.')}</p> : null}
@@ -101,6 +143,36 @@ export function RoundsTab({
         <p className="text-lg font-bold">{t('عدد الأصناف:')} <span dir="ltr" className="text-brand">{fmt(candidates.length, 0)}</span></p>
         <Btn className="h-14 w-full text-lg" disabled={busy || closed || candidates.length === 0} onClick={() => void start()}>{t('ابدأ الجولة')} {round + 1}</Btn>
       </div>
+
+      {round >= 2 && status ? (
+        <div className={`${card} space-y-3`}>
+          <h3 className="text-lg font-extrabold">{t('حالة الجولة')} <span dir="ltr" className="text-brand">R{round}</span></h3>
+          <ProgressBar pct={status.total ? (status.done / status.total) * 100 : 0} />
+          <p className="font-bold"><span dir="ltr" className="text-brand">{fmt(status.done, 0)}/{fmt(status.total, 0)}</span> {t('صنف اتجرد')} · {t('جوّه دلوقتي:')} <span dir="ltr">{status.locked.length}</span></p>
+        </div>
+      ) : null}
+
+      {round >= 2 && conflicts.length ? (
+        <div className={`${card} space-y-3 border-2 border-amber-400`}>
+          <h3 className="text-lg font-extrabold text-amber-800">⚠️ {t('أصناف اتجردت مرتين — اختار الكمية الصح')}</h3>
+          {[...new Set(conflicts.map((c) => c.product_id))].map((pid) => {
+            const list = conflicts.filter((c) => c.product_id === pid);
+            return (
+              <div key={pid} className="space-y-2 rounded-xl bg-amber-50 p-3">
+                <p className="font-extrabold">{list[0].name} <span className="text-sm font-semibold text-ink/60">· {list[0].internal_category ?? '—'}</span></p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {list.map((c) => (
+                    <button key={c.counter_name} onClick={() => void resolve(pid, c.qty)} className="flex h-14 items-center justify-between rounded-xl bg-white px-4 font-bold active:scale-[0.99]">
+                      <span>{c.counter_name}</span>
+                      <span dir="ltr" className="text-xl font-extrabold text-brand">{fmt(c.qty, 3)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
 
       {round >= 2 ? (
         <div className={`${card} space-y-3`}>

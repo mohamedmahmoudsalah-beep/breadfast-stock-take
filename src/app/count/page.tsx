@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AppShell } from '@/components/AppShell';
 import { useAuth } from '@/components/AuthProvider';
 import { usePrefs } from '@/components/Prefs';
@@ -212,8 +213,18 @@ function CountScreen() {
           <p className="text-lg font-bold">{sessionMsg ?? t('جاري التحميل…')}</p>
           <Btn onClick={() => void loadSession()}>{t('حاول تاني')}</Btn>
         </div>
+      ) : session.current_round > 1 && !staff ? (
+        <div className={`${card} space-y-3`}>
+          <p className="text-xl font-extrabold">{t('الجولة')} <span dir="ltr">{session.current_round}</span> {t('شغالة')}</p>
+          <p className="text-sm text-ink/70">{t('افتح قايمة الجولة، اختار الكاتيجوري وجرّد الأصناف المطلوبة.')}</p>
+          <Link href="/recount/" className="flex h-16 items-center justify-center rounded-xl bg-brand text-xl font-bold text-white">{t('قايمة الجولة')}</Link>
+        </div>
       ) : (
-        <Scanner
+        <>
+          {session.current_round > 1 ? (
+            <Link href="/recount/" className="flex h-14 items-center justify-center rounded-xl bg-brand-50 text-lg font-bold text-brand">{t('قايمة الجولة')} →</Link>
+          ) : null}
+          <Scanner
           session={session}
           stand={stand}
           staff={!!staff}
@@ -222,7 +233,8 @@ function CountScreen() {
           engine={engine}
           pending={state.pending}
           online={online}
-        />
+          />
+        </>
       )}
     </div>
   );
@@ -425,8 +437,16 @@ function Scanner({
   const latest = mine[0];
   const canUndo = latest && queued.has(latest.op_id);
 
+  const qtyReady = !!found || (!!unknown && staff);
+  const toggleKbd = () => {
+    ls.set('bf_kbd', kbd ? '0' : '1');
+    setKbd(!kbd);
+    barcodeRef.current?.focus();
+  };
+  const submit = () => void (unknown ? saveUnknown() : save());
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {camera ? (
         <CameraScanner
           onClose={() => setCamera(false)}
@@ -437,31 +457,94 @@ function Scanner({
         />
       ) : null}
 
-      <div className={`${card} space-y-3`}>
-        <div className="flex items-center gap-2">
-          <input
-            ref={barcodeRef}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void onScan(code);
-                setCode('');
-              }
-            }}
-            inputMode={kbd ? 'text' : 'none'}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            dir="ltr"
-            placeholder={t('امسح الباركود')}
-            aria-label={t('باركود')}
-            className="h-16 min-w-0 flex-1 rounded-xl border-2 border-brand/40 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
-          />
-          <Btn variant="ghost" className="h-16 w-16 text-2xl" onClick={() => { ls.set('bf_kbd', kbd ? '0' : '1'); setKbd(!kbd); barcodeRef.current?.focus(); }} aria-label="keyboard">⌨️</Btn>
-          <Btn className="h-16 text-lg" onClick={() => setCamera(true)}>📷 {t('كاميرا')}</Btn>
+      <div className={`${card} space-y-3 p-4`}>
+        {/* 1) barcode field, full width */}
+        <input
+          ref={barcodeRef}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void onScan(code);
+              setCode('');
+            }
+          }}
+          inputMode={kbd ? 'text' : 'none'}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          dir="ltr"
+          placeholder={t('امسح الباركود')}
+          aria-label={t('باركود')}
+          className="h-14 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
+        />
+
+        {/* 2) camera + typing, right under it */}
+        <div className="grid grid-cols-2 gap-2">
+          <Btn className="h-14 text-lg" onClick={() => setCamera(true)}>📷 {t('كاميرا')}</Btn>
+          <Btn variant={kbd ? 'primary' : 'soft'} className="h-14 text-lg" onClick={toggleKbd} aria-pressed={kbd}>⌨️ {t('كتابة')}</Btn>
         </div>
+
+        {/* 3) what was found + quantity */}
+        {found ? (
+          <div className="space-y-1 rounded-xl bg-mist p-3">
+            <p className="text-lg font-extrabold leading-snug">{found.name}</p>
+            <p className="text-xs text-ink/70">
+              {found.internal_category ?? '—'} · ID <span dir="ltr" className="font-bold">{found.product_id}</span>
+            </p>
+            {!inList ? <p className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-bold text-amber-700">{t('الصنف ده مش في قايمة المطلوب في الجولة دي.')}</p> : null}
+          </div>
+        ) : unknown ? (
+          <div className="space-y-1 rounded-xl border-2 border-red-300 bg-red-50 p-3">
+            <p className="text-lg font-extrabold text-red-700">{t('الباركود مش موجود')}</p>
+            <p dir="ltr" className="text-start font-bold">{unknown}</p>
+            {!staff ? <p className="text-sm font-semibold">{t('بلّغ المحاسب بالباركود ده وكمّل.')}</p> : null}
+          </div>
+        ) : (
+          <p className="rounded-xl bg-mist px-3 py-3 text-center text-sm font-semibold text-ink/60">{t('امسح أو اكتب باركود الصنف')}</p>
+        )}
+
+        {existing && existing.total > 0 && found ? (
+          <div className="space-y-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-3 text-ink">
+            <p className="text-sm font-extrabold text-amber-800">
+              ⚠️ {t('اتجرد قبل كده')} — {t('الإجمالي')} <span dir="ltr">{fmt(existing.total, 3)}</span>
+              {existing.offline ? ` (${t('من الجهاز بس')})` : ''}
+            </p>
+            <ul className="text-sm font-semibold">
+              {existing.counters.map((c) => (
+                <li key={c.name}>{c.name}: <span dir="ltr">{fmt(c.qty, 3)}</span></li>
+              ))}
+            </ul>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setMode('add')} className={`h-12 rounded-xl text-base font-bold ${mode === 'add' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>＋ {t('إضافة للكمية')}</button>
+              <button onClick={() => setMode('set')} className={`h-12 rounded-xl text-base font-bold ${mode === 'set' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>✎ {t('تعديل (استبدال)')}</button>
+            </div>
+          </div>
+        ) : null}
+
+        <input
+          ref={qtyRef}
+          value={qty}
+          disabled={!qtyReady}
+          onChange={(e) => setQty(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          inputMode="decimal"
+          dir="ltr"
+          placeholder={t('الكمية')}
+          aria-label={t('الكمية')}
+          className="h-16 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-3xl font-extrabold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20 disabled:bg-mist disabled:opacity-60"
+        />
+        {unknown && !staff ? (
+          <Btn variant="soft" className="h-14 w-full text-lg" onClick={reset}>{t('تمام')}</Btn>
+        ) : (
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <Btn className="h-14 text-xl" disabled={!qtyReady} onClick={submit}>{unknown ? t('تسجيل كغير معروف') : t('حفظ')}</Btn>
+            <Btn variant="soft" className="h-14" disabled={!found && !unknown} onClick={reset}>{t('إلغاء')}</Btn>
+          </div>
+        )}
+        <ErrorBox>{err}</ErrorBox>
+
         <p className="text-sm font-semibold text-ink/70">
           {t('جردت النهارده:')} <span dir="ltr" className="font-extrabold text-brand">{countedItems}</span> {t('صنف')}
           {roundList ? <> · {t('من القايمة:')} <span dir="ltr" className="font-extrabold text-brand">{doneInList}/{roundList.length}</span></> : null}
@@ -470,93 +553,14 @@ function Scanner({
         {!online ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-700">{t('أوفلاين: كل حاجة بتتحفظ على الجهاز وهتترفع لما النت يرجع.')}</p> : null}
       </div>
 
-      <ErrorBox>{err}</ErrorBox>
-
-      {unknown ? (
-        <div className="space-y-3 rounded-2xl border-2 border-red-300 bg-red-50 p-5">
-          <p className="text-xl font-extrabold text-red-700">{t('الباركود مش موجود')}</p>
-          <p dir="ltr" className="text-start text-lg font-bold">{unknown}</p>
-          {staff ? (
-            <>
-              <input
-                ref={qtyRef}
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void saveUnknown()}
-                inputMode="decimal"
-                dir="ltr"
-                placeholder={t('الكمية')}
-                className="h-16 w-full rounded-xl border border-black/10 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
-              />
-              <div className="flex gap-2">
-                <Btn className="h-14 flex-1" onClick={() => void saveUnknown()}>{t('تسجيل كغير معروف')}</Btn>
-                <Btn variant="soft" className="h-14" onClick={reset}>{t('إلغاء')}</Btn>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="font-semibold">{t('بلّغ المحاسب بالباركود ده وكمّل.')}</p>
-              <Btn variant="soft" className="h-14 w-full" onClick={reset}>{t('تمام')}</Btn>
-            </>
-          )}
-        </div>
-      ) : null}
-
-      {found ? (
-        <div className={`${card} space-y-4`}>
-          <div>
-            <p className="text-2xl font-extrabold leading-snug">{found.name}</p>
-            <p className="mt-1 text-sm text-ink/70">
-              {found.internal_category ?? '—'} · ID <span dir="ltr" className="font-bold">{found.product_id}</span>
-            </p>
-          </div>
-
-          {!inList ? <p className="rounded-xl bg-amber-50 px-3 py-2 font-bold text-amber-700">{t('الصنف ده مش في قايمة المطلوب في الجولة دي.')}</p> : null}
-
-          {existing && existing.total > 0 ? (
-            <div className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-ink">
-              <p className="font-extrabold text-amber-800">
-                ⚠️ {t('اتجرد قبل كده')} — {t('الإجمالي')} <span dir="ltr">{fmt(existing.total, 3)}</span>
-                {existing.offline ? ` (${t('من الجهاز بس')})` : ''}
-              </p>
-              <ul className="text-sm font-semibold">
-                {existing.counters.map((c) => (
-                  <li key={c.name}>{c.name}: <span dir="ltr">{fmt(c.qty, 3)}</span></li>
-                ))}
-              </ul>
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={() => setMode('add')} className={`h-14 rounded-xl text-base font-bold ${mode === 'add' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>＋ {t('إضافة للكمية')}</button>
-                <button onClick={() => setMode('set')} className={`h-14 rounded-xl text-base font-bold ${mode === 'set' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>✎ {t('تعديل (استبدال)')}</button>
-              </div>
-            </div>
-          ) : null}
-
-          <input
-            ref={qtyRef}
-            value={qty}
-            onChange={(e) => setQty(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void save()}
-            inputMode="decimal"
-            dir="ltr"
-            placeholder={t('الكمية')}
-            aria-label={t('الكمية')}
-            className="h-20 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-4xl font-extrabold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
-          />
-          <div className="flex gap-2">
-            <Btn className="h-16 flex-1 text-xl" onClick={() => void save()}>{t('حفظ')}</Btn>
-            <Btn variant="soft" className="h-16" onClick={reset}>{t('إلغاء')}</Btn>
-          </div>
-        </div>
-      ) : null}
-
       {mine.length ? (
-        <div className={`${card} space-y-2`}>
+        <div className={`${card} space-y-2 p-4`}>
           <div className="flex items-center justify-between">
             <p className="font-extrabold">{t('آخر عملياتك')}</p>
             <Btn variant="ghost" disabled={!canUndo} onClick={() => void undo()}>↶ {t('تراجع عن آخر عملية')}</Btn>
           </div>
           <ul className="divide-y divide-black/5">
-            {mine.slice(0, 6).map((m) => (
+            {mine.slice(0, 5).map((m) => (
               <li key={m.op_id} className="flex items-center gap-3 py-2">
                 <span className="min-w-0 flex-1 truncate font-semibold">{m.name}</span>
                 <span dir="ltr" className="font-extrabold">{m.mode === 'set' ? '= ' : '+ '}{fmt(m.qty, 3)}</span>

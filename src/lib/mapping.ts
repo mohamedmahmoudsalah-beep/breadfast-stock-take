@@ -14,6 +14,7 @@ export const PRODUCT_FIELDS: FieldSpec[] = [
   { key: 'internal_category', label: 'Internal Category', required: false, synonyms: ['internalcategoryname', 'internalcat', 'internalcategory', 'financialcategory', 'category'] },
   { key: 'price', label: 'Price', required: false, synonyms: ['nowregularprice', 'salesprice', 'price'] },
   { key: 'cost', label: 'Cost', required: false, synonyms: ['cost', 'standardprice', 'التكلفة'] },
+  { key: 'image_url', label: 'Image URL', required: false, synonyms: ['imageurl', 'imagelink', 'image', 'photo', 'picture', 'صورة', 'لينكالصورة'] },
 ];
 
 export const SNAPSHOT_FIELDS: FieldSpec[] = [

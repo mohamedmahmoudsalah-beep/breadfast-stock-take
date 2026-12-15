@@ -176,3 +176,22 @@ export function recountCandidates(rows: ResultRow[], opts: { notCounted: boolean
       (opts.withVariance && (r.status === 'increase' || r.status === 'decrease' || r.status === 'missing_sys')),
   );
 }
+
+export interface RoundPick {
+  increase: boolean;
+  decrease: boolean;
+  missingSys: boolean;
+  notCounted: boolean;
+}
+
+/** Items for the next round with the page they belong to: not counted -> its own page, everything else -> variance page. */
+export function recountSelection(rows: ResultRow[], pick: RoundPick): (ResultRow & { kind: 'variance' | 'not_counted' })[] {
+  const out: (ResultRow & { kind: 'variance' | 'not_counted' })[] = [];
+  for (const r of rows) {
+    if (r.status === 'not_counted' && pick.notCounted) out.push({ ...r, kind: 'not_counted' });
+    else if (r.status === 'increase' && pick.increase) out.push({ ...r, kind: 'variance' });
+    else if (r.status === 'decrease' && pick.decrease) out.push({ ...r, kind: 'variance' });
+    else if (r.status === 'missing_sys' && pick.missingSys) out.push({ ...r, kind: 'variance' });
+  }
+  return out;
+}

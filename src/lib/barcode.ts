@@ -36,3 +36,16 @@ export function normalizeProductId(v: unknown): string | null {
   const n = normalizeBarcode(v);
   return n;
 }
+
+/** Cameras report UPC-A as EAN-13 (leading 0) and vice versa; try the common spellings of the same code. */
+export function barcodeVariants(code: string): string[] {
+  const c = code.trim();
+  if (!c) return [];
+  const out = new Set<string>([c]);
+  if (/^\d+$/.test(c)) {
+    const bare = c.replace(/^0+/, '');
+    if (bare) out.add(bare);
+    for (const len of [8, 12, 13, 14]) if (bare && bare.length <= len) out.add(bare.padStart(len, '0'));
+  }
+  return [...out];
+}

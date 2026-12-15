@@ -53,8 +53,9 @@ function Products() {
     const products = new Map<string, { product_id: string; barcode: string | null; name: string; internal_category: string | null; active: boolean }>();
     const barcodes = new Map<string, string>();
     const costs = new Map<string, { product_id: string; cost: number | null; price: number | null }>();
+    const images = new Map<string, string>();
     let skipped = 0;
-    if (!table) return { products: [], barcodes: [], costs: [], skipped };
+    if (!table) return { products: [], barcodes: [], costs: [], images: [] as { product_id: string; image_url: string }[], skipped };
     const g = (r: Record<string, unknown>, k: string) => (mapping[k] ? r[mapping[k] as string] : undefined);
     for (const r of table.rows) {
       const pid = normalizeProductId(g(r, 'product_id'));
@@ -66,6 +67,8 @@ function Products() {
         internal_category: String(g(r, 'internal_category') ?? '').trim() || null, active: true,
       });
       for (const c of codes) barcodes.set(c, pid);
+      const img = String(g(r, 'image_url') ?? '').trim();
+      if (/^https?:\/\//i.test(img)) images.set(pid, img);
       const price = Number(g(r, 'price')); const cost = Number(g(r, 'cost'));
       const hasP = mapping.price && g(r, 'price') !== null && g(r, 'price') !== undefined && g(r, 'price') !== '' && Number.isFinite(price);
       const hasC = mapping.cost && g(r, 'cost') !== null && g(r, 'cost') !== undefined && g(r, 'cost') !== '' && Number.isFinite(cost);
@@ -74,17 +77,19 @@ function Products() {
     return {
       products: [...products.values()],
       barcodes: [...barcodes.entries()].map(([barcode, product_id]) => ({ barcode, product_id })),
-      costs: [...costs.values()], skipped,
+      costs: [...costs.values()],
+      images: [...images.entries()].map(([product_id, image_url]) => ({ product_id, image_url })),
+      skipped,
     };
   }
 
   async function upload() {
-    const { products, barcodes, costs } = prepare();
+    const { products, barcodes, costs, images } = prepare();
     if (!products.length) return setErr(t('مفيش صفوف صالحة في الملف.'));
     setBusy(true); setErr(null); setDone(null); setPct(0);
     try {
       const CH = 1000;
-      const steps = Math.ceil(products.length / CH) + Math.ceil(barcodes.length / CH) + Math.ceil(costs.length / CH);
+      const steps = Math.ceil(products.length / CH) + Math.ceil(barcodes.length / CH) + Math.ceil(costs.length / CH) + Math.ceil(images.length / CH);
       let step = 0;
       const tick = () => setPct(Math.round((++step / Math.max(1, steps)) * 100));
       for (let i = 0; i < products.length; i += CH) {
@@ -97,6 +102,10 @@ function Products() {
       }
       for (let i = 0; i < costs.length; i += CH) {
         const { error } = await supabase.rpc('upsert_costs', { p_items: costs.slice(i, i + CH) });
+        if (error) throw error; tick();
+      }
+      for (let i = 0; i < images.length; i += CH) {
+        const { error } = await supabase.rpc('set_product_images', { p_items: images.slice(i, i + CH) });
         if (error) throw error; tick();
       }
       setDone(`${fmt(products.length, 0)} ${t('صنف اتحدّثوا.')} ${t('الأجهزة هتسحب التغييرات لوحدها.')}`);
@@ -140,7 +149,7 @@ function Products() {
               ))}
             </div>
             {missing.length ? <ErrorBox>{t('لازم تختار العمود:')} {missing.join('، ')}</ErrorBox> : null}
-            {p ? <p className="text-sm font-semibold text-ink/80">{fmt(p.products.length, 0)} {t('صنف')} · {fmt(p.barcodes.length, 0)} {t('باركود')} · {fmt(p.costs.length, 0)} {t('سعر/تكلفة')} · {fmt(p.skipped, 0)} {t('صف متخطى')}</p> : null}
+            {p ? <p className="text-sm font-semibold text-ink/80">{fmt(p.products.length, 0)} {t('صنف')} · {fmt(p.barcodes.length, 0)} {t('باركود')} · {fmt(p.costs.length, 0)} {t('سعر/تكلفة')} · {fmt(p.images.length, 0)} {t('صورة')} · {fmt(p.skipped, 0)} {t('صف متخطى')}</p> : null}
             {busy ? <ProgressBar pct={pct} /> : null}
             <Btn className="h-14 w-full text-lg" disabled={busy || missing.length > 0} onClick={() => void upload()}>{busy ? '…' : t('تأكيد ورفع')}</Btn>
           </div>
