@@ -1,0 +1,572 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppShell } from '@/components/AppShell';
+import { useAuth } from '@/components/AuthProvider';
+import { usePrefs } from '@/components/Prefs';
+import { useSync } from '@/components/SyncProvider';
+import { CameraScanner } from '@/components/CameraScanner';
+import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
+import { supabase } from '@/lib/supabase';
+import { getMeta, setMeta, type MyCount } from '@/lib/db';
+import { catalogSize, lookupLocal, syncCatalog } from '@/lib/catalog';
+import { fetchCatalogPage } from '@/lib/catalogRemote';
+import { feedbackFail, feedbackOk } from '@/lib/feedback';
+import type { Branch } from '@/lib/types';
+
+export default function CountPage() {
+  return (
+    <AppShell>
+      <CountScreen />
+    </AppShell>
+  );
+}
+
+interface SessionInfo {
+  id: string;
+  branch_id: string;
+  current_round: number;
+  status: string;
+}
+interface Found {
+  product_id: string;
+  name: string;
+  internal_category: string | null;
+}
+interface Existing {
+  total: number;
+  counters: { name: string; qty: number }[];
+  offline: boolean;
+}
+
+const ls = {
+  get: (k: string) => {
+    try { return localStorage.getItem(k); } catch { return null; }
+  },
+  set: (k: string, v: string) => {
+    try { localStorage.setItem(k, v); } catch { /* ignore */ }
+  },
+};
+
+function CountScreen() {
+  const { profile } = useAuth();
+  const { t } = usePrefs();
+  const { db, engine, state, online, kick } = useSync();
+  const staff = profile?.role !== 'counter';
+
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [stand, setStand] = useState('');
+  const [editingSetup, setEditingSetup] = useState(false);
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [sessionMsg, setSessionMsg] = useState<string | null>(null);
+  const [cat, setCat] = useState<{ status: 'checking' | 'loading' | 'ready' | 'error'; loaded: number; size: number; msg?: string }>({ status: 'checking', loaded: 0, size: 0 });
+  const [roundList, setRoundList] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    setBranchId(ls.get('bf_branch'));
+    setStand(ls.get('bf_stand') ?? '');
+  }, []);
+
+  // branches (cached for offline)
+  useEffect(() => {
+    if (!db) return;
+    (async () => {
+      const cached = await getMeta<Branch[]>(db, 'branches');
+      if (cached) setBranches(cached);
+      if (!navigator.onLine) return;
+      const { data } = await supabase.from('branches').select('id,name,active').eq('active', true).order('name');
+      if (data) {
+        setBranches(data as Branch[]);
+        await setMeta(db, 'branches', data);
+      }
+    })();
+  }, [db]);
+
+  // catalog: first open downloads everything, later opens only pull the delta
+  useEffect(() => {
+    if (!db) return;
+    let cancelled = false;
+    (async () => {
+      const size = await catalogSize(db);
+      if (size === 0 && !navigator.onLine) {
+        setCat({ status: 'error', loaded: 0, size: 0, msg: t('محتاج نت أول مرة عشان ننزّل المنتجات.') });
+        return;
+      }
+      setCat({ status: size === 0 ? 'loading' : 'ready', loaded: 0, size });
+      if (!navigator.onLine) return;
+      try {
+        await syncCatalog(db, fetchCatalogPage, (n) => !cancelled && setCat((c) => ({ ...c, loaded: n })));
+        if (!cancelled) setCat({ status: 'ready', loaded: 0, size: await catalogSize(db) });
+      } catch (e) {
+        if (!cancelled) setCat((c) => (c.size > 0 ? c : { status: 'error', loaded: 0, size: 0, msg: (e as Error).message }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db, online]);
+
+  // open session for the branch (cached for offline), refreshed while online
+  const loadSession = useCallback(async () => {
+    if (!db || !branchId) return;
+    const key = `session:${branchId}`;
+    if (navigator.onLine) {
+      const { data, error } = await supabase
+        .from('sessions')
+        .select('id,branch_id,current_round,status')
+        .eq('branch_id', branchId)
+        .eq('status', 'open')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (!error) {
+        const s = (data?.[0] ?? null) as SessionInfo | null;
+        await setMeta(db, key, s);
+        setSession(s);
+        setSessionMsg(s ? null : t('مفيش جلسة جرد مفتوحة للفرع ده. كلّم المحاسب.'));
+        return;
+      }
+    }
+    const cached = (await getMeta<SessionInfo | null>(db, key)) ?? null;
+    setSession(cached);
+    setSessionMsg(cached ? null : t('مفيش جلسة محفوظة على الجهاز. اتصل بالنت مرة.'));
+  }, [db, branchId, t]);
+
+  useEffect(() => {
+    void loadSession();
+    const id = setInterval(() => navigator.onLine && void loadSession(), 20_000);
+    return () => clearInterval(id);
+  }, [loadSession]);
+
+  // recount list for round > 1
+  const round = session?.current_round ?? 1;
+  useEffect(() => {
+    if (!db || !session || round <= 1) {
+      setRoundList(null);
+      return;
+    }
+    (async () => {
+      const key = `round:${session.id}:${round}`;
+      if (navigator.onLine) {
+        const { data, error } = await supabase.from('round_items').select('product_id').eq('session_id', session.id).eq('round_no', round);
+        if (!error && data) {
+          const ids = data.map((r: { product_id: string }) => r.product_id);
+          await setMeta(db, key, ids);
+          setRoundList(ids);
+          return;
+        }
+      }
+      setRoundList((await getMeta<string[]>(db, key)) ?? []);
+    })();
+  }, [db, session, round]);
+
+  const branchName = branches.find((b) => b.id === branchId)?.name ?? '';
+  const needSetup = !branchId || !stand || editingSetup;
+
+  if (!db) return <p className="p-8 text-center text-lg font-bold">{t('جاري التحميل…')}</p>;
+
+  if (needSetup) {
+    const mine = profile?.role === 'admin' ? branches : branches.filter((b) => profile?.branches.includes(b.id));
+    return (
+      <Setup
+        branches={mine}
+        branchId={branchId}
+        stand={stand}
+        onDone={(b, s) => {
+          ls.set('bf_branch', b);
+          ls.set('bf_stand', s);
+          setBranchId(b);
+          setStand(s);
+          setEditingSetup(false);
+        }}
+      />
+    );
+  }
+
+  if (cat.status === 'loading' || cat.status === 'checking') {
+    return (
+      <div className={`${card} space-y-4 text-center`}>
+        <p className="text-xl font-extrabold">{t('بنحمّل المنتجات على الجهاز…')}</p>
+        <p className="text-sm text-ink/70">{t('مرة واحدة بس. بعد كده الجرد بيشتغل حتى من غير نت.')}</p>
+        <p dir="ltr" className="text-3xl font-extrabold text-brand">{fmt(cat.loaded, 0)}</p>
+      </div>
+    );
+  }
+  if (cat.status === 'error') return <ErrorBox>{cat.msg}</ErrorBox>;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xl font-extrabold">{branchName}</p>
+          <p className="text-sm text-ink/70">
+            {t('استاند')} <span dir="ltr" className="font-bold">{stand}</span> · {t('الجولة')} <span dir="ltr" className="font-bold">{round}</span>
+          </p>
+        </div>
+        <Btn variant="soft" onClick={() => setEditingSetup(true)}>{t('تغيير الفرع / الاستاند')}</Btn>
+      </div>
+
+      {!session ? (
+        <div className={`${card} space-y-3 text-center`}>
+          <p className="text-lg font-bold">{sessionMsg ?? t('جاري التحميل…')}</p>
+          <Btn onClick={() => void loadSession()}>{t('حاول تاني')}</Btn>
+        </div>
+      ) : (
+        <Scanner
+          session={session}
+          stand={stand}
+          staff={!!staff}
+          roundList={roundList}
+          onSaved={kick}
+          engine={engine}
+          pending={state.pending}
+          online={online}
+        />
+      )}
+    </div>
+  );
+}
+
+function Setup({ branches, branchId, stand, onDone }: { branches: Branch[]; branchId: string | null; stand: string; onDone: (b: string, s: string) => void }) {
+  const { t } = usePrefs();
+  const [b, setB] = useState<string | null>(branchId ?? (branches.length === 1 ? branches[0].id : null));
+  const [s, setS] = useState(stand);
+  return (
+    <div className={`${card} space-y-5`}>
+      <h1 className="text-2xl font-extrabold">{t('ابدأ الجرد')}</h1>
+      <div className="space-y-2">
+        <p className="text-sm font-bold text-ink/70">{t('اختار الفرع')}</p>
+        {branches.length === 0 ? (
+          <p className="rounded-xl bg-mist p-4 font-semibold">{t('مفيش فروع مضافة لحسابك. كلّم الأدمن.')}</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {branches.map((x) => (
+              <button
+                key={x.id}
+                onClick={() => setB(x.id)}
+                className={`min-h-14 rounded-xl px-4 text-start text-lg font-bold ${b === x.id ? 'bg-brand text-white' : 'bg-mist'}`}
+              >
+                {x.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="space-y-2">
+        <p className="text-sm font-bold text-ink/70">{t('رقم الاستاند')}</p>
+        <input
+          value={s}
+          onChange={(e) => setS(e.target.value)}
+          inputMode="numeric"
+          dir="ltr"
+          className="h-16 w-full rounded-xl border border-black/10 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
+        />
+      </div>
+      <Btn className="h-16 w-full text-xl" disabled={!b || !s.trim()} onClick={() => b && onDone(b, s.trim())}>
+        {t('ابدأ')}
+      </Btn>
+    </div>
+  );
+}
+
+function Scanner({
+  session, stand, staff, roundList, onSaved, engine, pending, online,
+}: {
+  session: SessionInfo; stand: string; staff: boolean; roundList: string[] | null; onSaved: () => void;
+  engine: ReturnType<typeof useSync>['engine']; pending: number; online: boolean;
+}) {
+  const { t, lang } = usePrefs();
+  const { db } = useSync();
+  const barcodeRef = useRef<HTMLInputElement>(null);
+  const qtyRef = useRef<HTMLInputElement>(null);
+  const [code, setCode] = useState('');
+  const [qty, setQty] = useState('');
+  const [found, setFound] = useState<Found | null>(null);
+  const [scanned, setScanned] = useState('');
+  const [existing, setExisting] = useState<Existing | null>(null);
+  const [mode, setMode] = useState<'add' | 'set'>('add');
+  const [unknown, setUnknown] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [camera, setCamera] = useState(false);
+  const [kbd, setKbd] = useState(false);
+  const [mine, setMine] = useState<MyCount[]>([]);
+  const [queued, setQueued] = useState<Set<string>>(new Set());
+  const round = session.current_round;
+
+  const refreshMine = useCallback(async () => {
+    if (!db) return;
+    const all = (await db.getAllFromIndex('mycounts', 'by-session', session.id)).filter((m) => m.round_no === round);
+    setMine(all.sort((a, b) => b.at - a.at));
+    setQueued(new Set((await db.getAll('queue')).map((o) => o.op_id)));
+  }, [db, session.id, round]);
+
+  useEffect(() => {
+    void refreshMine();
+  }, [refreshMine, pending]);
+
+  useEffect(() => {
+    setKbd(ls.get('bf_kbd') === '1');
+  }, []);
+  useEffect(() => {
+    barcodeRef.current?.focus();
+  }, []);
+
+  const countedItems = useMemo(() => new Set(mine.map((m) => m.product_id)).size, [mine]);
+
+  function reset() {
+    setCode('');
+    setQty('');
+    setFound(null);
+    setExisting(null);
+    setUnknown(null);
+    setMode('add');
+    setErr(null);
+    setTimeout(() => barcodeRef.current?.focus(), 0);
+  }
+
+  async function onScan(raw: string) {
+    const c = raw.trim();
+    if (!c || !db) return;
+    setErr(null);
+    const p = await lookupLocal(db, c);
+    if (!p) {
+      feedbackFail();
+      setFound(null);
+      setExisting(null);
+      setScanned(c);
+      setUnknown(c);
+      setQty('');
+      return;
+    }
+    feedbackOk();
+    setUnknown(null);
+    setScanned(c);
+    setFound(p);
+    setCode('');
+    // already counted in this round? (everyone's total + who) — never shows system qty
+    const local = (await db.getAllFromIndex('mycounts', 'by-session', session.id)).filter((m) => m.round_no === round && m.product_id === p.product_id);
+    const pendingIds = new Set((await db.getAll('queue')).map((o) => o.op_id));
+    const localPending = local.filter((m) => pendingIds.has(m.op_id)).reduce((s, m) => s + m.qty, 0);
+    let info: Existing | null = null;
+    if (navigator.onLine) {
+      try {
+        const res = await Promise.race([
+          supabase.rpc('product_count_info', { p_session: session.id, p_round: round, p_product: p.product_id }),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500)),
+        ]);
+        if (!res.error && res.data) {
+          const d = res.data as { total: number; counters: { name: string; qty: number }[] };
+          info = { total: Number(d.total) + localPending, counters: d.counters.map((x) => ({ name: x.name, qty: Number(x.qty) })), offline: false };
+        }
+      } catch { /* fall back to local */ }
+    }
+    if (!info && local.length) {
+      info = { total: local.reduce((s, m) => s + m.qty, 0), counters: [{ name: t('أنت'), qty: local.reduce((s, m) => s + m.qty, 0) }], offline: true };
+    }
+    setExisting(info && info.total + info.counters.length > 0 ? info : null);
+    if (info && info.total > 0) feedbackFail();
+    setTimeout(() => qtyRef.current?.focus(), 0);
+  }
+
+  async function save() {
+    if (!found || !engine) return;
+    const q = Number(qty.replace(',', '.'));
+    if (qty.trim() === '' || !Number.isFinite(q) || q < 0) {
+      setErr(t('اكتب كمية صحيحة.'));
+      feedbackFail();
+      return;
+    }
+    const op_id = crypto.randomUUID();
+    await engine.enqueue(
+      {
+        op_id,
+        kind: 'count',
+        payload: {
+          session_id: session.id, round_no: round, product_id: found.product_id, barcode: scanned || null,
+          qty: q, mode, stand_number: stand, client_op_id: op_id, client_ts: new Date().toISOString(),
+        },
+      },
+      { op_id, session_id: session.id, round_no: round, product_id: found.product_id, name: found.name, qty: q, mode, at: Date.now() },
+    );
+    feedbackOk();
+    onSaved();
+    reset();
+    void refreshMine();
+  }
+
+  async function saveUnknown() {
+    if (!unknown || !engine) return;
+    const q = Number(qty.replace(',', '.'));
+    if (qty.trim() === '' || !Number.isFinite(q) || q < 0) return setErr(t('اكتب كمية صحيحة.'));
+    const op_id = crypto.randomUUID();
+    await engine.enqueue({
+      op_id,
+      kind: 'unknown',
+      payload: { session_id: session.id, round_no: round, barcode: unknown, qty: q, stand_number: stand, client_op_id: op_id },
+    });
+    feedbackOk();
+    onSaved();
+    reset();
+  }
+
+  async function undo() {
+    if (!engine) return;
+    const u = await engine.undoLast(session.id);
+    if (!u) setErr(t('مينفعش تتراجع: آخر عملية اترفعت خلاص.'));
+    else {
+      setErr(null);
+      await refreshMine();
+    }
+  }
+
+  const inList = !roundList || !found ? true : roundList.includes(found.product_id);
+  const doneInList = roundList ? roundList.filter((id) => mine.some((m) => m.product_id === id)).length : 0;
+  const latest = mine[0];
+  const canUndo = latest && queued.has(latest.op_id);
+
+  return (
+    <div className="space-y-4">
+      {camera ? (
+        <CameraScanner
+          onClose={() => setCamera(false)}
+          onResult={(c) => {
+            setCamera(false);
+            void onScan(c);
+          }}
+        />
+      ) : null}
+
+      <div className={`${card} space-y-3`}>
+        <div className="flex items-center gap-2">
+          <input
+            ref={barcodeRef}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void onScan(code);
+                setCode('');
+              }
+            }}
+            inputMode={kbd ? 'text' : 'none'}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            dir="ltr"
+            placeholder={t('امسح الباركود')}
+            aria-label={t('باركود')}
+            className="h-16 min-w-0 flex-1 rounded-xl border-2 border-brand/40 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
+          />
+          <Btn variant="ghost" className="h-16 w-16 text-2xl" onClick={() => { ls.set('bf_kbd', kbd ? '0' : '1'); setKbd(!kbd); barcodeRef.current?.focus(); }} aria-label="keyboard">⌨️</Btn>
+          <Btn className="h-16 text-lg" onClick={() => setCamera(true)}>📷 {t('كاميرا')}</Btn>
+        </div>
+        <p className="text-sm font-semibold text-ink/70">
+          {t('جردت النهارده:')} <span dir="ltr" className="font-extrabold text-brand">{countedItems}</span> {t('صنف')}
+          {roundList ? <> · {t('من القايمة:')} <span dir="ltr" className="font-extrabold text-brand">{doneInList}/{roundList.length}</span></> : null}
+        </p>
+        {roundList && roundList.length ? <ProgressBar pct={(doneInList / roundList.length) * 100} /> : null}
+        {!online ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-700">{t('أوفلاين: كل حاجة بتتحفظ على الجهاز وهتترفع لما النت يرجع.')}</p> : null}
+      </div>
+
+      <ErrorBox>{err}</ErrorBox>
+
+      {unknown ? (
+        <div className="space-y-3 rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+          <p className="text-xl font-extrabold text-red-700">{t('الباركود مش موجود')}</p>
+          <p dir="ltr" className="text-start text-lg font-bold">{unknown}</p>
+          {staff ? (
+            <>
+              <input
+                ref={qtyRef}
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void saveUnknown()}
+                inputMode="decimal"
+                dir="ltr"
+                placeholder={t('الكمية')}
+                className="h-16 w-full rounded-xl border border-black/10 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
+              />
+              <div className="flex gap-2">
+                <Btn className="h-14 flex-1" onClick={() => void saveUnknown()}>{t('تسجيل كغير معروف')}</Btn>
+                <Btn variant="soft" className="h-14" onClick={reset}>{t('إلغاء')}</Btn>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold">{t('بلّغ المحاسب بالباركود ده وكمّل.')}</p>
+              <Btn variant="soft" className="h-14 w-full" onClick={reset}>{t('تمام')}</Btn>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {found ? (
+        <div className={`${card} space-y-4`}>
+          <div>
+            <p className="text-2xl font-extrabold leading-snug">{found.name}</p>
+            <p className="mt-1 text-sm text-ink/70">
+              {found.internal_category ?? '—'} · ID <span dir="ltr" className="font-bold">{found.product_id}</span>
+            </p>
+          </div>
+
+          {!inList ? <p className="rounded-xl bg-amber-50 px-3 py-2 font-bold text-amber-700">{t('الصنف ده مش في قايمة المطلوب في الجولة دي.')}</p> : null}
+
+          {existing && existing.total > 0 ? (
+            <div className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-ink">
+              <p className="font-extrabold text-amber-800">
+                ⚠️ {t('اتجرد قبل كده')} — {t('الإجمالي')} <span dir="ltr">{fmt(existing.total, 3)}</span>
+                {existing.offline ? ` (${t('من الجهاز بس')})` : ''}
+              </p>
+              <ul className="text-sm font-semibold">
+                {existing.counters.map((c) => (
+                  <li key={c.name}>{c.name}: <span dir="ltr">{fmt(c.qty, 3)}</span></li>
+                ))}
+              </ul>
+              <div className="grid grid-cols-2 gap-2">
+                <button onClick={() => setMode('add')} className={`h-14 rounded-xl text-base font-bold ${mode === 'add' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>＋ {t('إضافة للكمية')}</button>
+                <button onClick={() => setMode('set')} className={`h-14 rounded-xl text-base font-bold ${mode === 'set' ? 'bg-brand text-white' : 'bg-white text-ink'}`}>✎ {t('تعديل (استبدال)')}</button>
+              </div>
+            </div>
+          ) : null}
+
+          <input
+            ref={qtyRef}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void save()}
+            inputMode="decimal"
+            dir="ltr"
+            placeholder={t('الكمية')}
+            aria-label={t('الكمية')}
+            className="h-20 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-4xl font-extrabold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
+          />
+          <div className="flex gap-2">
+            <Btn className="h-16 flex-1 text-xl" onClick={() => void save()}>{t('حفظ')}</Btn>
+            <Btn variant="soft" className="h-16" onClick={reset}>{t('إلغاء')}</Btn>
+          </div>
+        </div>
+      ) : null}
+
+      {mine.length ? (
+        <div className={`${card} space-y-2`}>
+          <div className="flex items-center justify-between">
+            <p className="font-extrabold">{t('آخر عملياتك')}</p>
+            <Btn variant="ghost" disabled={!canUndo} onClick={() => void undo()}>↶ {t('تراجع عن آخر عملية')}</Btn>
+          </div>
+          <ul className="divide-y divide-black/5">
+            {mine.slice(0, 6).map((m) => (
+              <li key={m.op_id} className="flex items-center gap-3 py-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">{m.name}</span>
+                <span dir="ltr" className="font-extrabold">{m.mode === 'set' ? '= ' : '+ '}{fmt(m.qty, 3)}</span>
+                <span aria-label={queued.has(m.op_id) ? 'pending' : 'synced'}>{queued.has(m.op_id) ? '🟠' : '✅'}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <span className="hidden">{lang}</span>
+    </div>
+  );
+}

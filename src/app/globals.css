@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+html { font-family: 'Cairo', 'Tajawal', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: #F4F2F4; }
+/* numbers and dates stay Latin digits even inside RTL text */
+input, select, button { font: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+
+/* ---- dark mode: remaps the light palette used across the app ---- */
+.dark body { background: #17121b; color: #f1eef2; }
+.dark .bg-mist { background-color: #17121b; }
+.dark .bg-white { background-color: #241d29; }
+.dark .text-ink { color: #f1eef2; }
+.dark .text-ink\/60, .dark .text-ink\/70, .dark .text-ink\/80 { color: #c9c1cd; }
+.dark .bg-brand-50 { background-color: #3a1a35; }
+.dark .text-brand { color: #ff7ad9; }
+.dark .border-black\/10 { border-color: rgba(255,255,255,.18); }
+.dark .divide-black\/5 > * + * { border-color: rgba(255,255,255,.08); }
+.dark input, .dark select, .dark textarea { background-color: #1c1621; color: #f1eef2; }
+.dark .bg-red-50 { background-color: #3b1517; }
+.dark .text-red-800 { color: #ffb4b4; }
+.dark .bg-emerald-50 { background-color: #10301f; }
+.dark .bg-amber-50 { background-color: #3a2a0c; }
