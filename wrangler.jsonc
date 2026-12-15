@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "breadfast-stock-take",
+  "compatibility_date": "2026-12-01",
+  // static export (next build -> out/): Workers serves the files, no server code
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page"
+  }
+}
