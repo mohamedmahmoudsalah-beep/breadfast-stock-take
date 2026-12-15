@@ -1,4 +1,5 @@
 export type RecountKind = 'variance' | 'not_counted';
+export type RecountDir = 'increase' | 'decrease' | 'missing_sys';
 
 export interface RecountItem {
   product_id: string;
@@ -7,6 +8,7 @@ export interface RecountItem {
   barcode: string | null;
   image_url: string | null;
   kind: RecountKind;
+  dir: RecountDir | null;
   prev_qty: number | null;
 }
 export interface Locked {
@@ -30,6 +32,7 @@ export function normalizeItem(raw: Record<string, unknown>): RecountItem {
     barcode: (raw.barcode as string | null) ?? null,
     image_url: (raw.image_url as string | null) ?? null,
     kind: raw.kind === 'not_counted' ? 'not_counted' : 'variance',
+    dir: raw.dir === 'increase' || raw.dir === 'decrease' || raw.dir === 'missing_sys' ? raw.dir : null,
     prev_qty: raw.prev_qty === null || raw.prev_qty === undefined ? null : Number(raw.prev_qty),
   };
 }

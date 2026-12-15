@@ -52,3 +52,11 @@ npm run typecheck && npm test && npm run build
 - **Accuracy %** = 1 − (Loss Amount + Gain Amount) / System Amount، و**Phy vs Sys %** = Physical Amount / System Amount.
 - **النتيجة النهائية** للصنف = كمية أعلى جولة جرّدته.
 - Loss = الفروق السالبة (تشمل Not Counted)، وGain = الموجبة (تشمل Missing SYS).
+
+## Migrations (run in order in the Supabase SQL editor)
+0001–0005 original schema · 0006 recount list (images, locks, conflicts) · 0007 approvals queue, count schedules, branch wipe, counter performance.
+Wipe password: stored hashed in `app_settings`; change it with `select set_wipe_password('old','new')` as super admin.
+
+## Tests
+- `npm test` — unit tests (vitest)
+- `supabase/tests/full.sql` — DB/RLS tests; run on a scratch Postgres after the migrations (needs the Supabase `auth.jwt()` / `auth.uid()` stub). Every line prints PASS or FAIL.

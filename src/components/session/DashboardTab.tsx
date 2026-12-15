@@ -61,22 +61,6 @@ export function DashboardTab({ sessionId, rows }: { sessionId: string; rows: Res
       </div>
 
       <div className={card}>
-        <h3 className="mb-2 text-lg font-extrabold">{t('أداء الجاردين')}</h3>
-        {p?.counters.length ? (
-          <ul className="divide-y divide-black/5">
-            {p.counters.map((c) => (
-              <li key={c.id} className="flex items-center gap-3 py-3">
-                <span className="min-w-0 flex-1 truncate text-lg font-bold">{c.name}</span>
-                <span dir="ltr" className="font-extrabold">{c.items} {t('صنف')}</span>
-                <span dir="ltr" className="text-sm text-ink/60">{c.ops} {t('عملية')}</span>
-                <span className="text-sm text-ink/60">{timeAgo(c.last_at, lang)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-ink/60">{t('لسه محدش بدأ.')}</p>}
-      </div>
-
-      <div className={card}>
         <h3 className="mb-2 text-lg font-extrabold">{t('آخر السكانات')}</h3>
         {p?.recent.length ? (
           <ul className="divide-y divide-black/5">

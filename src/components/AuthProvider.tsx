@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
 
-export type AuthStatus = 'loading' | 'signed-out' | 'denied' | 'ready';
+export type AuthStatus = 'loading' | 'signed-out' | 'pending' | 'denied' | 'ready';
 
 interface AuthCtx {
   status: AuthStatus;
@@ -64,8 +64,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!data) {
+        // not registered: put the account on the admin's waiting list (or learn it was rejected / deactivated)
+        const req = await supabase.rpc('request_access');
+        if (cancelled) return;
         setProfile(null);
-        setStatus('denied');
+        setStatus(!req.error && req.data === 'pending' ? 'pending' : 'denied');
         return;
       }
       setError(null);
@@ -76,6 +79,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [booted, userId]);
+
+  // waiting for approval: check again every 15 seconds
+  useEffect(() => {
+    if (status !== 'pending') return;
+    const id = setInterval(async () => {
+      const { data } = await supabase.rpc('claim_profile');
+      if (data) {
+        setProfile(data as Profile);
+        setStatus('ready');
+      }
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [status]);
 
   const signIn = useCallback(async () => {
     setError(null);

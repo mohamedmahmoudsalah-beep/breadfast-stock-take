@@ -79,8 +79,8 @@ export function RoundsTab({
     if (!candidates.length) return;
     if (!window.confirm(`${t('هتبدأ الجولة')} ${round + 1} ${t('بـ')} ${candidates.length} ${t('صنف. الجاردين هيشوفوا القايمة بس. متأكد؟')}`)) return;
     setBusy(true); setErr(null);
-    const kindOf = new Map(candidates.map((c) => [c.product_id, c.kind]));
-    const items = (assign ? distributeByCategory(candidates, [...chosen]) : candidates.map((c) => ({ product_id: c.product_id, assigned_to: null }))).map((x) => ({ ...x, kind: kindOf.get(x.product_id) }));
+    const meta = new Map(candidates.map((c) => [c.product_id, { kind: c.kind, dir: c.dir }]));
+    const items = (assign ? distributeByCategory(candidates, [...chosen]) : candidates.map((c) => ({ product_id: c.product_id, assigned_to: null }))).map((x) => ({ ...x, kind: meta.get(x.product_id)?.kind, dir: meta.get(x.product_id)?.dir }));
     const { error } = await supabase.rpc('start_next_round', { p_session: sessionId, p_items: items });
     setBusy(false);
     if (error) return setErr(error.message);

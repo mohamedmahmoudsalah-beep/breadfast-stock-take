@@ -9,6 +9,7 @@ import { ar, roleLabel } from '@/lib/i18n';
 import { Splash } from './Splash';
 import { LoginScreen } from './LoginScreen';
 import { DeniedScreen } from './DeniedScreen';
+import { PendingScreen } from './PendingScreen';
 import type { Role } from '@/lib/types';
 
 export function SyncBadge({ compact = false }: { compact?: boolean }) {
@@ -48,6 +49,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
 
   if (status === 'loading') return <Splash label={t(ar.loading)} />;
   if (status === 'signed-out') return <LoginScreen />;
+  if (status === 'pending') return <PendingScreen />;
   if (status === 'denied' || !profile) return <DeniedScreen />;
 
   const allowed = !roles || roles.includes(profile.role);
@@ -58,6 +60,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
     { href: '/recount/', label: 'قايمة الجولة', show: true },
     { href: '/sessions/', label: 'الجلسات', show: staff },
     { href: '/products/', label: 'المنتجات', show: staff },
+    { href: '/help/', label: 'مساعدة', show: staff },
     { href: '/admin/users/', label: ar.users, show: profile.role === 'admin' },
     { href: '/admin/branches/', label: ar.branches, show: profile.role === 'admin' },
   ].filter((l) => l.show);

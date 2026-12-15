@@ -5,6 +5,7 @@ import { AppShell } from '@/components/AppShell';
 import { supabase } from '@/lib/supabase';
 import { usePrefs } from '@/components/Prefs';
 import { ar, roleLabel } from '@/lib/i18n';
+import { AccessRequests } from '@/components/admin/AccessRequests';
 import type { Branch, Role, UserBranch, UserRow } from '@/lib/types';
 
 export default function UsersPage() {
@@ -134,6 +135,8 @@ function Users() {
           + مستخدم جديد
         </button>
       </div>
+
+      <AccessRequests branches={branches} onApproved={() => void load()} />
 
       {error && !draft ? (
         <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">

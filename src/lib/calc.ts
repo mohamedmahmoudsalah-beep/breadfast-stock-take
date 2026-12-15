@@ -185,13 +185,14 @@ export interface RoundPick {
 }
 
 /** Items for the next round with the page they belong to: not counted -> its own page, everything else -> variance page. */
-export function recountSelection(rows: ResultRow[], pick: RoundPick): (ResultRow & { kind: 'variance' | 'not_counted' })[] {
-  const out: (ResultRow & { kind: 'variance' | 'not_counted' })[] = [];
+export type SelectedRow = ResultRow & { kind: 'variance' | 'not_counted'; dir: 'increase' | 'decrease' | 'missing_sys' | null };
+export function recountSelection(rows: ResultRow[], pick: RoundPick): SelectedRow[] {
+  const out: SelectedRow[] = [];
   for (const r of rows) {
-    if (r.status === 'not_counted' && pick.notCounted) out.push({ ...r, kind: 'not_counted' });
-    else if (r.status === 'increase' && pick.increase) out.push({ ...r, kind: 'variance' });
-    else if (r.status === 'decrease' && pick.decrease) out.push({ ...r, kind: 'variance' });
-    else if (r.status === 'missing_sys' && pick.missingSys) out.push({ ...r, kind: 'variance' });
+    if (r.status === 'not_counted' && pick.notCounted) out.push({ ...r, kind: 'not_counted', dir: null });
+    else if (r.status === 'increase' && pick.increase) out.push({ ...r, kind: 'variance', dir: 'increase' });
+    else if (r.status === 'decrease' && pick.decrease) out.push({ ...r, kind: 'variance', dir: 'decrease' });
+    else if (r.status === 'missing_sys' && pick.missingSys) out.push({ ...r, kind: 'variance', dir: 'missing_sys' });
   }
   return out;
 }

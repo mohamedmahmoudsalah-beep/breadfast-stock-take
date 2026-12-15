@@ -10,6 +10,7 @@ import { CameraScanner } from '@/components/CameraScanner';
 import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import { fetchAll } from '@/lib/results';
+import { getMeta, setMeta } from '@/lib/db';
 import { lookupLocal } from '@/lib/catalog';
 import { barcodeVariants } from '@/lib/barcode';
 import { imageSrc } from '@/lib/image';
@@ -36,7 +37,7 @@ interface Sess { id: string; current_round: number; status: string }
 function Recount() {
   const { t } = usePrefs();
   const { profile } = useAuth();
-  const { engine, kick, online } = useSync();
+  const { db, engine, kick, online } = useSync();
   const [branchId, setBranchId] = useState<string | null>(null);
   const [session, setSession] = useState<Sess | null | undefined>(undefined);
   const [items, setItems] = useState<RecountItem[]>([]);
@@ -57,32 +58,55 @@ function Recount() {
     setBranchId(stored ?? (profile?.branches.length === 1 ? profile.branches[0] : null));
   }, [profile]);
 
-  const loadItems = useCallback(async (sessionId: string) => {
-    const rows = await fetchAll<Record<string, unknown>>((a, b) =>
-      supabase.rpc('recount_items', { p_session: sessionId }).order('product_id').range(a, b),
-    );
-    setItems(rows.map(normalizeItem));
-    setLoaded(true);
-  }, []);
+  const localDone = useCallback(
+    async (sessionId: string, round: number) => {
+      if (!db) return [] as string[];
+      return (await db.getAllFromIndex('mycounts', 'by-session', sessionId)).filter((m) => m.round_no === round).map((m) => m.product_id);
+    },
+    [db],
+  );
 
-  // light poll: session + who finished + who is locked (the heavy list is loaded once per round)
+  // works offline: session + list come from the device cache; locks/progress only refresh when online
   const poll = useCallback(async () => {
-    if (!branchId) return;
-    const { data, error } = await supabase
-      .from('sessions').select('id,current_round,status').eq('branch_id', branchId).eq('status', 'open')
-      .order('created_at', { ascending: false }).limit(1);
-    if (error) return setMsg(error.message);
-    const s = (data?.[0] ?? null) as Sess | null;
+    if (!branchId || !db) return;
+    const skey = `session:${branchId}`;
+    let s: Sess | null | undefined;
+    if (navigator.onLine) {
+      const { data, error } = await supabase
+        .from('sessions').select('id,current_round,status').eq('branch_id', branchId).eq('status', 'open')
+        .order('created_at', { ascending: false }).limit(1);
+      if (!error) {
+        s = (data?.[0] ?? null) as Sess | null;
+        const cached = (await getMeta<Record<string, unknown> | null>(db, skey)) ?? null;
+        await setMeta(db, skey, s ? { ...(cached ?? {}), ...s, branch_id: branchId } : null);
+      }
+    }
+    if (s === undefined) s = (await getMeta<Sess | null>(db, skey)) ?? null;
     setSession(s);
     if (!s || s.current_round < 2) return;
-    const key = `${s.id}:${s.current_round}`;
-    if (roundRef.current !== key) {
-      roundRef.current = key;
+
+    const rkey = `${s.id}:${s.current_round}`;
+    if (roundRef.current !== rkey) {
+      let list: RecountItem[] | null = null;
+      if (navigator.onLine) {
+        try {
+          const rows = await fetchAll<Record<string, unknown>>((a, b) => supabase.rpc('recount_items', { p_session: s!.id }).order('product_id').range(a, b));
+          list = rows.map(normalizeItem);
+          await setMeta(db, `recount:${rkey}`, list);
+        } catch { /* fall back to the cache */ }
+      }
+      if (!list) list = (await getMeta<RecountItem[]>(db, `recount:${rkey}`)) ?? null;
+      if (!list) {
+        setLoaded(true);
+        return setMsg(t('محتاج نت مرة واحدة عشان تنزّل قايمة الجولة.'));
+      }
+      roundRef.current = rkey;
       sinceRef.current = null;
-      setDone(new Set());
-      setLoaded(false);
-      await loadItems(s.id);
+      setItems(list);
+      setDone(new Set(await localDone(s.id, s.current_round)));
+      setLoaded(true);
     }
+    if (!navigator.onLine) return;
     const { data: st, error: e2 } = await supabase.rpc('recount_state', { p_session: s.id, p_since: sinceRef.current });
     if (e2 || !st) return;
     const state = st as RecountState;
@@ -90,12 +114,12 @@ function Recount() {
     setLocked(state.locked);
     sinceRef.current = new Date(new Date(state.now).getTime() - 5000).toISOString();
     setMsg(null);
-  }, [branchId, loadItems]);
+  }, [branchId, db, localDone, t]);
 
   useEffect(() => {
     void poll();
     const id = setInterval(() => {
-      if (!document.hidden && navigator.onLine) void poll();
+      if (!document.hidden) void poll();
     }, 8000);
     return () => clearInterval(id);
   }, [poll]);
@@ -109,10 +133,16 @@ function Recount() {
 
   async function open(it: RecountItem) {
     setMsg(null);
-    if (!navigator.onLine) return setMsg(t('محتاج نت عشان تفتح الصنف (عشان محدش تاني يجرده معاك).'));
-    const { data, error } = await supabase.rpc('claim_item', { p_session: session!.id, p_product: it.product_id });
-    if (error) return setMsg(error.message);
-    const r = data as { ok: boolean; reason?: string; held_by?: string };
+    // offline: no lock is possible, count anyway (the admin resolves a double count later)
+    if (!navigator.onLine) return setActive(it);
+    let r: { ok: boolean; reason?: string; held_by?: string };
+    try {
+      const { data, error } = await supabase.rpc('claim_item', { p_session: session!.id, p_product: it.product_id });
+      if (error) return setActive(it); // server unreachable: same as offline
+      r = data as typeof r;
+    } catch {
+      return setActive(it);
+    }
     if (r.ok) {
       feedbackOk();
       setActive(it);
@@ -219,7 +249,7 @@ function Recount() {
           />
           <Btn className="h-14 text-lg" onClick={() => setCamera(true)}>📷</Btn>
         </div>
-        {!online ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-700">{t('أوفلاين: القايمة محتاجة نت عشان تفتح الأصناف.')}</p> : null}
+        {!online ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-700">{t('أوفلاين: الجرد شغال، بس القفل مش شغال لحد ما النت يرجع.')}</p> : null}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
@@ -270,7 +300,7 @@ function Recount() {
                           )}
                           <span className="min-w-0 flex-1">
                             <span className={`block truncate font-bold ${busy ? 'blur-[3px]' : ''}`}>{it.name}</span>
-                            {busy ? <span className="block text-sm font-bold text-amber-700">🔒 {lk?.held_by} {t('جواه')}</span> : <span dir="ltr" className="block truncate text-xs text-ink/60">{it.product_id}</span>}
+                            {busy ? <span className="block text-sm font-bold text-amber-700">🔒 {lk?.held_by} {t('جواه')}</span> : <span className="flex items-center gap-2"><span dir="ltr" className="truncate text-xs text-ink/60">{it.product_id}</span><DirBadge dir={it.dir} /></span>}
                           </span>
                         </button>
                       </li>
@@ -290,7 +320,6 @@ function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: 
   const { t } = usePrefs();
   const [qty, setQty] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const [reveal, setReveal] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const src = imageSrc(item.image_url);
 
@@ -327,16 +356,15 @@ function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: 
           {item.barcode ? <p dir="ltr" className="text-start text-sm text-ink/60">{item.barcode}</p> : null}
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <DirBadge dir={item.dir} big />
+        </div>
         {item.prev_qty !== null ? (
-          <button
-            onClick={() => setReveal((r) => !r)}
-            className="flex w-full items-center justify-between rounded-xl bg-amber-50 px-4 py-3 text-start"
-          >
+          <div className="flex w-full items-center justify-between rounded-xl bg-amber-50 px-4 py-3" aria-label={t('كانت مجرودة')}>
             <span className="font-bold text-amber-800">{t('كانت مجرودة')}</span>
-            <span dir="ltr" className={`text-2xl font-extrabold text-amber-800 transition ${reveal ? '' : 'blur-md select-none'}`}>{fmt(item.prev_qty, 3)}</span>
-          </button>
+            <span dir="ltr" aria-hidden="true" className="select-none text-2xl font-extrabold text-amber-800 blur-md">{fmt(item.prev_qty, 3)}</span>
+          </div>
         ) : null}
-        {item.prev_qty !== null && !reveal ? <p className="-mt-2 text-center text-xs text-ink/60">{t('اضغط عشان تشوف الكمية')}</p> : null}
 
         <input
           ref={ref}
@@ -358,4 +386,15 @@ function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: 
       </div>
     </div>
   );
+}
+
+function DirBadge({ dir, big = false }: { dir: RecountItem['dir']; big?: boolean }) {
+  const { t } = usePrefs();
+  if (!dir) return null;
+  const map = {
+    increase: { label: 'زيادة', cls: 'bg-emerald-50 text-emerald-700' },
+    decrease: { label: 'نقص', cls: 'bg-red-50 text-red-700' },
+    missing_sys: { label: 'مجرود وملوش سيستم', cls: 'bg-sky-50 text-sky-700' },
+  }[dir];
+  return <span className={`rounded-full font-extrabold ${big ? 'px-4 py-1 text-base' : 'px-2 text-xs'} ${map.cls}`}>{t(map.label)}</span>;
 }
