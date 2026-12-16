@@ -38,11 +38,14 @@ interface WhoInfo { stands: string; names: string; double: boolean }
 /** Per product: who counted it in the round that decided its result, and whether more than one person did. */
 export function whoCounted(results: ResultRow[], counts: RawCount[]): Map<string, WhoInfo> {
   const lastRound = new Map(results.map((r) => [r.product_id, r.last_round]));
+  const all = new Map<string, RawCount[]>();
+  for (const c of counts) all.set(c.product_id, [...(all.get(c.product_id) ?? []), c]);
+  // people of the deciding round; if only an admin edit decided it (no counter in that round), fall back to everyone who counted it
   const by = new Map<string, RawCount[]>();
-  for (const c of counts) {
-    const lr = lastRound.get(c.product_id);
-    if (lr !== undefined && lr !== null && c.round_no !== lr) continue;
-    by.set(c.product_id, [...(by.get(c.product_id) ?? []), c]);
+  for (const [pid, list] of all) {
+    const lr = lastRound.get(pid);
+    const inRound = lr === undefined || lr === null ? list : list.filter((c) => c.round_no === lr);
+    by.set(pid, inRound.length ? inRound : list);
   }
   const out = new Map<string, WhoInfo>();
   for (const [pid, list] of by) {

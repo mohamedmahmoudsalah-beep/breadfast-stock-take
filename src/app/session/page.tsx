@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/AppShell';
 import { usePrefs } from '@/components/Prefs';
@@ -40,6 +40,7 @@ function SessionView() {
   const id = useSearchParams().get('s');
   const { t } = usePrefs();
   const { profile } = useAuth();
+  const router = useRouter();
   const [sess, setSess] = useState<Sess | null>(null);
   const [rows, setRows] = useState<ResultRow[]>([]);
   const [tab, setTab] = useState<Tab>('dash');
@@ -78,12 +79,17 @@ function SessionView() {
     if (tab === 'alldata' && sess) void loadInput().then(setAllData).catch((e) => setErr((e as Error).message));
   }, [tab, sess, loadInput]);
 
+  // all sheets as one Excel file; throws on failure (the wipe relies on that)
+  const downloadAll = useCallback(async () => {
+    if (!id || !sess) throw new Error('no session');
+    const input = await loadInput();
+    downloadWorkbook(buildExportSheets(input), `${input.branchName} ${sess.session_date} Day ${sess.day_no}.xlsx`);
+  }, [id, sess, loadInput]);
+
   async function exportXlsx() {
-    if (!id || !sess) return;
     setExporting(true);
     try {
-      const input = await loadInput();
-      downloadWorkbook(buildExportSheets(input), `${input.branchName} ${sess.session_date} Day ${sess.day_no}.xlsx`);
+      await downloadAll();
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -121,14 +127,14 @@ function SessionView() {
       />
       {tab === 'dash' ? <><DashboardTab sessionId={sess.id} rows={rows} /><PerformanceCard sessionId={sess.id} /></> : null}
       {tab === 'results' ? <div className="space-y-3"><DownloadBar input={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} only={['increase', 'decrease', 'missing_phy', 'missing_sys']} /><ResultsTab rows={rows} /></div> : null}
-      {tab === 'alldata' ? <AllDataTab data={allData} load={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} /> : null}
+      {tab === 'alldata' ? <AllDataTab data={allData} load={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} sessionId={sess.id} onEdited={() => { void load(); void loadInput().then(setAllData); }} /> : null}
       {tab === 'rounds' ? <RoundsTab sessionId={sess.id} branchId={sess.branch_id} round={sess.current_round} closed={closed} rows={rows} onChanged={() => void load()} /> : null}
       {tab === 'sum' ? <SumTab rows={rows} /> : null}
       {tab === 'snapshot' ? (
         <div className="space-y-4">
           <SnapshotTab sessionId={sess.id} closed={closed} onUploaded={() => void load()} />
           <NoBarcodeCard rows={rows} onChanged={() => void load()} />
-          {profile?.is_super ? <WipeCard sessionId={sess.id} onDone={() => void load()} /> : null}
+          {profile?.is_super ? <WipeCard sessionId={sess.id} download={downloadAll} onWiped={() => router.replace('/sessions/')} /> : null}
         </div>
       ) : null}
     </div>

@@ -56,6 +56,14 @@ function Users() {
     void load();
   }, [load]);
 
+  async function removeUser(u: UserRow) {
+    if (!window.confirm(`${t('تحذف')} ${u.name}؟ ${t('جرده القديم هيفضل باسمه، وتقدر تضيفه تاني من القايمة.')}`)) return;
+    setError(null);
+    const { error: e } = await supabase.rpc('delete_user', { p_id: u.id });
+    if (e) return setError(e.message);
+    await load();
+  }
+
   const branchName = useMemo(() => new Map(branches.map((b) => [b.id, b.name])), [branches]);
   const branchesOf = useCallback(
     (userId: string) => links.filter((l) => l.user_id === userId).map((l) => l.branch_id),
@@ -168,6 +176,9 @@ function Users() {
                   <button onClick={() => openEdit(u)} className="h-12 rounded-xl bg-mist px-4 font-bold">
                     {t(ar.edit)}
                   </button>
+                  {u.is_super ? null : (
+                    <button onClick={() => void removeUser(u)} aria-label="delete" className="h-12 rounded-xl bg-red-50 px-4 font-bold text-red-700">🗑</button>
+                  )}
                   {u.is_super ? null : (
                     <button
                       onClick={() => toggleActive(u)}

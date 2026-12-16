@@ -21,6 +21,7 @@ const STEPS: Step[] = [
     where: ['/products/', 'المنتجات', 'Products'],
     body: [
       ['ارفع ملف Excel فيه: Product ID، الاسم، الباركود، الكاتيجوري، التكلفة.', 'Upload an Excel file with Product ID, name, barcode, category, cost.'],
+      ['الفروع: من صفحة الفروع حمّل التمبليت واملاه وارفعه، أو ضيف فرع فرع.', 'Branches: on the Branches page download the template, fill it and upload it, or add branches one by one.'],
       ['لو عاوز صورة للصنف، ضيف عمود اسمه Image URL فيه لينك الصورة (لينك Google Drive شغال).', 'For a product image add a column named Image URL with the picture link (Google Drive links work).'],
       ['الرفع بيضيف ويحدّث بس، مبيمسحش حاجة.', 'Uploading only adds and updates, it never deletes.'],
     ],
@@ -65,7 +66,7 @@ const STEPS: Step[] = [
     body: [
       ['اختار اللي عاوزه (زيادات / نواقص / مجرود وملوش سيستم / ما اتجردش) وهتشوف عدد كل نوع.', 'Tick what you want (excess / shortage / counted-without-system / not counted); each shows its count.'],
       ['اضغط "ابدأ الجولة". الجاردين هيلاقوا "قايمة الجولة" مقسّمة بالكاتيجوري وفيها صورة الصنف.', 'Press "Start round". Counters get a "Round list" grouped by category, with the product image.'],
-      ['الجارد بيشوف الصنف زيادة ولا نقص، والكمية القديمة مبلّرة، ومبيشوفش كمية السيستم.', 'The counter sees whether it is excess or shortage and the old quantity blurred, never the system quantity.'],
+      ['الجارد بيشوف الصنف زيادة ولا نقص وآخر عدد اتجرد (للقراءة بس)، ومبيشوفش كمية السيستم.', 'The counter sees whether it is excess or shortage and the last counted quantity (read-only), never the system quantity.'],
       ['أول ما جارد يفتح صنف بيتقفل على الباقي، ولما يحفظ الصنف بيختفي من القايمة عند الكل.', 'When a counter opens an item it is locked for the others; after saving it disappears from everyone’s list.'],
       ['لو اتنين جردوا نفس الصنف، هيظهر لك كارت "أصناف اتجردت مرتين" وانت تختار الكمية الصح.', 'If two people counted the same item a card appears and you pick the right quantity.'],
     ],
@@ -74,7 +75,9 @@ const STEPS: Step[] = [
     title: ['٧) حمّل الداتا', '7) Download the data'],
     where: ['/sessions/', 'الجلسة ← ALL DATA', 'Session → ALL DATA'],
     body: [
-      ['تاب ALL DATA فيه كل الأصناف بنفس أعمدة الشيت المرجعي، وتقدر تحمله Excel أو PDF.', 'The ALL DATA tab holds every item with the reference sheet columns, as Excel or PDF.'],
+      ['تاب ALL DATA فيه كل الأصناف بنفس أعمدة الشيت المرجعي، وتقدر تحمله Excel أو PDF (والـ PDF عليه اللوجو وعلامة مائية).', 'The ALL DATA tab holds every item with the reference sheet columns, as Excel or PDF (the PDF carries the logo and a watermark).'],
+      ['اضغط على التكلفة أو كمية السيستم أو الكمية المجرودة عشان تعدلها. تعديل التكلفة بيأثر على كل الجلسات.', 'Tap the cost, system qty or counted qty to edit it. Editing the cost affects every session.'],
+      ['الفلاتر فوق (الحالة، الكاتيجوري، الجارد، اللي فيه فرق بس، بحث) والتحميل بيشمل اللي ظاهر بعد الفلتر.', 'Use the filters on top (status, category, counter, only differences, search); downloads include what the filters show.'],
       ['زرار "تحميل Excel" فوق بيطلع كل الشيتات: Increase, Decrease, Missing PHY, Missing SYS, All Data, SUM.', 'The Excel button on top exports all sheets: Increase, Decrease, Missing PHY, Missing SYS, All Data, SUM.'],
     ],
   },
@@ -82,6 +85,7 @@ const STEPS: Step[] = [
     title: ['٨) اقفل الجلسة', '8) Close the session'],
     body: [
       ['بعد ما تحمّل وتراجع، اقفل الجلسة من تاب الجولات. بعد القفل مفيش جرد جديد.', 'After downloading and reviewing, close the session from the Rounds tab. No new counts after that.'],
+      ['السوبر أدمن: من تاب "السيستم" زرار "حمّل الداتا وامسح الجلسة" بيحمّل كل الشيتات وبعدها يمسح الجلسة بالكامل (السحبة والجولات والكميات) بالباسورد. مفيش حاجة بتفضل منها.', 'Super admin: the "Download and wipe session" button on the System tab downloads every sheet, then deletes the whole session (system pull, rounds, counts) with the password. Nothing is kept.'],
     ],
   },
   {
@@ -90,6 +94,7 @@ const STEPS: Step[] = [
     body: [
       ['أي حد يسجل بحساب Google بيظهر في "طلبات بانتظار الموافقة".', 'Anyone who signs in with Google shows up under "requests waiting for approval".'],
       ['اختار الدور والفرع واضغط موافقة. الجارد مش هيشوف غير فرعه.', 'Pick the role and branch and press approve. A counter only sees their branch.'],
+      ['تقدر تحذف أي مستخدم بزرار 🗑 (جرده القديم بيفضل باسمه)، وتضيفه تاني من القايمة.', 'You can delete any user with the 🗑 button (their old counts keep their name) and add them again later.'],
     ],
   },
 ];

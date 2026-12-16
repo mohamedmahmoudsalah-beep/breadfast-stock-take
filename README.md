@@ -54,7 +54,7 @@ npm run typecheck && npm test && npm run build
 - Loss = الفروق السالبة (تشمل Not Counted)، وGain = الموجبة (تشمل Missing SYS).
 
 ## Migrations (run in order in the Supabase SQL editor)
-0001–0005 original schema · 0006 recount list (images, locks, conflicts) · 0007 approvals queue, count schedules, branch wipe, counter performance.
+0001–0005 original schema · 0006 recount list (images, locks, conflicts) · 0007 approvals queue, count schedules, counter performance · 0008 ALL DATA edits, delete users, full session wipe (replaces the 0007 wipe).
 Wipe password: stored hashed in `app_settings`; change it with `select set_wipe_password('old','new')` as super admin.
 
 ## Tests

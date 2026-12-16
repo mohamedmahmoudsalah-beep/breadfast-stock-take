@@ -53,7 +53,7 @@ export interface UnknownRow {
 
 export const fetchRawCounts = (sessionId: string) =>
   fetchAll<RawCount>((a, b) =>
-    supabase.from('counts').select('seq,round_no,product_id,barcode,qty,mode,counter_name,stand_number,created_at').eq('session_id', sessionId).order('seq').range(a, b),
+    supabase.from('counts').select('seq,round_no,product_id,barcode,qty,mode,counter_name,stand_number,created_at').eq('session_id', sessionId).eq('is_admin_edit', false).order('seq').range(a, b),
   );
 
 export const fetchUnknown = (sessionId: string) =>

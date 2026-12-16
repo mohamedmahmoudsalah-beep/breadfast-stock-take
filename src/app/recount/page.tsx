@@ -360,9 +360,9 @@ function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: 
           <DirBadge dir={item.dir} big />
         </div>
         {item.prev_qty !== null ? (
-          <div className="flex w-full items-center justify-between rounded-xl bg-amber-50 px-4 py-3" aria-label={t('كانت مجرودة')}>
-            <span className="font-bold text-amber-800">{t('كانت مجرودة')}</span>
-            <span dir="ltr" aria-hidden="true" className="select-none text-2xl font-extrabold text-amber-800 blur-md">{fmt(item.prev_qty, 3)}</span>
+          <div className="flex w-full items-center justify-between rounded-xl bg-amber-50 px-4 py-3">
+            <span className="font-bold text-amber-800">{t('آخر عدد اتجرد')}</span>
+            <span dir="ltr" className="text-3xl font-extrabold text-amber-800">{fmt(item.prev_qty, 3)}</span>
           </div>
         ) : null}
 

@@ -137,20 +137,62 @@ select pg_temp.ok('performance counts distinct items per counter', pg_temp.run('
 select pg_temp.ok('Alice first scan comes from the device clock (span >= 2h)', pg_temp.run('acc@x.com', $$(select (extract(epoch from (last_at - first_at)) >= 7000) from counter_performance('00000000-0000-0000-0000-0000000000e1') where counter_name = 'Alice')$$) = 'true');
 select pg_temp.ok('counter cannot read performance', pg_temp.run('alice@x.com', $$(select count(*) from counter_performance('00000000-0000-0000-0000-0000000000e1'))$$) like 'ERR:%');
 
--- ---------- wipe ----------
-select pg_temp.ok('counter cannot wipe', pg_temp.run('alice@x.com', $$wipe_session_counts('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like 'ERR:%');
-select pg_temp.ok('admin (not super) cannot wipe', pg_temp.run('acc@x.com', $$wipe_session_counts('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like 'ERR:%');
-select pg_temp.ok('wrong password refused and nothing deleted', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$wipe_session_counts('00000000-0000-0000-0000-0000000000e1', '2003')$$) like 'ERR:%wrong%' and (select count(*) from counts) > 0);
+-- ---------- 0008: edits ----------
+select pg_temp.ok('counter cannot edit system qty', pg_temp.run('bob@x.com', $$edit_system_qty('00000000-0000-0000-0000-0000000000e1', 'P1', 9)$$) like 'ERR:%');
+select pg_temp.ok('counter cannot edit counted qty', pg_temp.run('bob@x.com', $$edit_counted_qty('00000000-0000-0000-0000-0000000000e1', 'P1', 9)$$) like 'ERR:%');
+select pg_temp.ok('other-branch staff cannot edit', pg_temp.run('carol@x.com', $$edit_system_qty('00000000-0000-0000-0000-0000000000e1', 'P1', 9)$$) like 'ERR:%');
+select pg_temp.run('acc@x.com', $$edit_system_qty('00000000-0000-0000-0000-0000000000e1', 'P1', 9)$$);
+select pg_temp.ok('accountant edits system qty', (select system_qty from snapshot_items where product_id = 'P1') = 9);
+select pg_temp.ok('system edit is audited with old and new', (select (detail ->> 'old')::numeric = 5 and (detail ->> 'new')::numeric = 9 from audit_log where action = 'EDIT_SYSTEM_QTY'));
+select pg_temp.ok('unknown product refused', pg_temp.run('acc@x.com', $$edit_system_qty('00000000-0000-0000-0000-0000000000e1', 'NOPE', 1)$$) like 'ERR:%unknown%');
+select pg_temp.run('acc@x.com', $$edit_counted_qty('00000000-0000-0000-0000-0000000000e1', 'P3', 4)$$);
+select pg_temp.ok('edited counted qty becomes the final qty', pg_temp.run('acc@x.com', $$(select counted_qty from session_results('00000000-0000-0000-0000-0000000000e1') where product_id = 'P3')$$) = '4.000');
+select pg_temp.run('acc@x.com', $$edit_counted_qty('00000000-0000-0000-0000-0000000000e1', 'P1', 5)$$);
+select pg_temp.ok('edit settles a double count and overrides earlier counts', pg_temp.run('acc@x.com', $$(select counted_qty from session_results('00000000-0000-0000-0000-0000000000e1') where product_id = 'P1')$$) = '5.000'
+  and pg_temp.run('acc@x.com', $$(select count(*) from round_conflicts('00000000-0000-0000-0000-0000000000e1'))$$) = '0');
+select pg_temp.ok('edits stay out of the performance report', pg_temp.run('acc@x.com', $$(select count(*) from counter_performance('00000000-0000-0000-0000-0000000000e1') where counter_name = 'Acc')$$) = '0');
+select pg_temp.ok('negative counted qty refused', pg_temp.run('acc@x.com', $$edit_counted_qty('00000000-0000-0000-0000-0000000000e1', 'P1', -1)$$) like 'ERR:%');
+select pg_temp.ok('cost edit through upsert_costs', pg_temp.run('acc@x.com', $$upsert_costs('[{"product_id":"P1","cost":12.5}]'::jsonb)$$) = '1');
+select pg_temp.ok('cost is stored', (select cost from product_costs where product_id = 'P1') = 12.5);
+select pg_temp.stmt('bob@x.com', $$insert into counts(session_id, round_no, product_id, qty, mode, counter_id, counter_name, client_op_id, is_admin_edit) values ('00000000-0000-0000-0000-0000000000e1', 2, 'P2', 1, 'set', '00000000-0000-0000-0000-00000000000b', 'x', gen_random_uuid(), true)$$);
+select pg_temp.ok('a counter cannot fake an admin edit flag', (select count(*) from counts where product_id = 'P2' and round_no = 2 and counter_name = 'Bob' and is_admin_edit) = 0);
+select pg_temp.ok('counter cannot edit cost', pg_temp.run('bob@x.com', $$upsert_costs('[{"product_id":"P1","cost":1}]'::jsonb)$$) like 'ERR:%');
+
+-- ---------- 0008: delete users ----------
+select pg_temp.ok('counter cannot delete users', pg_temp.run('bob@x.com', $$delete_user('00000000-0000-0000-0000-00000000000a')$$) like 'ERR:%');
+select pg_temp.ok('accountant cannot delete users', pg_temp.run('acc@x.com', $$delete_user('00000000-0000-0000-0000-00000000000a')$$) like 'ERR:%');
+select pg_temp.ok('super admin cannot be deleted', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', format('delete_user(%L)', (select id from users where is_super))) like 'ERR:%');
+select pg_temp.ok('admin cannot delete himself', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', format('delete_user(%L)', (select id from users where is_super))) like 'ERR:%');
+select pg_temp.ok('admin deletes a user who already counted (history keeps the name)', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$delete_user('00000000-0000-0000-0000-00000000000a')$$) is not distinct from ''
+  or not exists (select 1 from users where email = 'alice@x.com'));
+select pg_temp.ok('user and branch link gone, counts keep the name', not exists (select 1 from users where email = 'alice@x.com')
+  and not exists (select 1 from user_branches where user_id = '00000000-0000-0000-0000-00000000000a')
+  and (select count(*) from counts where counter_name = 'Alice') > 0
+  and (select count(*) from counts where counter_name = 'Alice' and counter_id is not null) = 0);
+select pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$delete_user('00000000-0000-0000-0000-00000000000b')$$);
+select pg_temp.ok('a user with a pending request can be deleted and asks again later', pg_temp.run('bob@x.com', 'request_access()') = 'pending');
+select pg_temp.ok('deleted user lost access', pg_temp.run('alice@x.com', $$claim_item('00000000-0000-0000-0000-0000000000e1', 'P1')$$) like 'ERR:%');
+
+-- ---------- 0008: full wipe ----------
+select pg_temp.ok('old wipe function is gone', not exists (select 1 from pg_proc where proname = 'wipe_session_counts'));
+select pg_temp.ok('archive tables are gone', not exists (select 1 from information_schema.tables where table_name in ('counts_archive', 'unknown_archive')));
+select pg_temp.ok('counter cannot wipe', pg_temp.run('carol@x.com', $$wipe_session('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like 'ERR:%');
+select pg_temp.ok('accountant cannot wipe', pg_temp.run('acc@x.com', $$wipe_session('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like 'ERR:%');
+select pg_temp.ok('wrong password refused, nothing deleted', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$wipe_session('00000000-0000-0000-0000-0000000000e1', '2003')$$) like 'ERR:%wrong%'
+  and exists (select 1 from sessions where id = '00000000-0000-0000-0000-0000000000e1'));
 select pg_temp.ok('short new password refused', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$set_wipe_password('Mohamed@6710', 'abc')$$) like 'ERR:%');
-do $$ declare n_before int; begin select count(*) into n_before from counts where session_id = '00000000-0000-0000-0000-0000000000e1'; perform set_config('t.n', n_before::text, false); end $$;
-select pg_temp.ok('super wipes with the right password', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$wipe_session_counts('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like '%"counts"%');
-select pg_temp.ok('counts archived, live counts gone, round reset', (select count(*) from counts where session_id = '00000000-0000-0000-0000-0000000000e1') = 0
-  and (select count(*) from counts_archive) = current_setting('t.n')::int
-  and (select current_round from sessions where id = '00000000-0000-0000-0000-0000000000e1') = 1
-  and (select count(*) from round_items) = 0
-  and (select count(*) from audit_log where action = 'WIPE') = 1);
-select pg_temp.ok('snapshot untouched by wipe', (select count(*) from snapshot_items) = 3);
-select pg_temp.ok('counters cannot read the archive', pg_temp.run('alice@x.com', '(select count(*) from counts_archive)') like 'ERR:%');
+insert into audit_log(action, table_name, row_id, detail) values ('INSERT', 'other', 'x', '{}'), ('MARK', 'sessions', 'other-session', '{}');
+insert into count_schedules(id, branch_id, count_date, day_no, session_id) values ('00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-0000000000b1', '2026-12-30', 1, '00000000-0000-0000-0000-0000000000e1');
+select pg_temp.ok('super wipes the whole session with the right password', pg_temp.run('mohamed.mahmoudsalah@breadfast.com', $$wipe_session('00000000-0000-0000-0000-0000000000e1', 'Mohamed@6710')$$) like '%"counts"%');
+select pg_temp.ok('nothing of the session is left', not exists (select 1 from sessions where id = '00000000-0000-0000-0000-0000000000e1')
+  and (select count(*) from counts) = 0 and (select count(*) from unknown_barcodes) = 0 and (select count(*) from snapshots) = 0
+  and (select count(*) from snapshot_items) = 0 and (select count(*) from round_items) = 0 and (select count(*) from item_claims) = 0
+  and (select count(*) from count_resolutions) = 0);
+select pg_temp.ok('no audit trail of that session or its snapshot remains', not exists (select 1 from audit_log where detail::text like '%0000-0000-0000-0000-0000000000e1%' or row_id = '00000000-0000-0000-0000-0000000000e1'));
+select pg_temp.ok('unrelated audit rows untouched', exists (select 1 from audit_log where table_name = 'sessions' and row_id = 'other-session') and exists (select 1 from audit_log where table_name = 'other'));
+select pg_temp.ok('the planned date survives the wipe', (select count(*) from count_schedules where id = '00000000-0000-0000-0000-0000000000a2' and session_id is null) = 1);
+select pg_temp.ok('and can start a fresh session', pg_temp.run('acc@x.com', $$start_session_from_schedule('00000000-0000-0000-0000-0000000000a2')$$) is not null);
+select pg_temp.ok('products, costs and branches untouched', (select count(*) from products) = 3 and (select count(*) from branches) >= 2);
 
 -- ---------- report ----------
 select case when pass then 'PASS  ' else 'FAIL  ' end || label from res order by n;

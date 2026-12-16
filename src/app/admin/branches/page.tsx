@@ -6,6 +6,9 @@ import { supabase } from '@/lib/supabase';
 import { usePrefs } from '@/components/Prefs';
 import { ar } from '@/lib/i18n';
 import type { Branch } from '@/lib/types';
+import { downloadWorkbook, openWorkbook } from '@/lib/excel';
+import { autoMap } from '@/lib/mapping';
+import { BRANCH_FIELDS, BRANCH_TEMPLATE_ROWS, parseBranches } from '@/lib/branches';
 
 export default function BranchesPage() {
   return (
@@ -22,6 +25,7 @@ function Branches() {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error: e } = await supabase.from('branches').select('id,name,active').order('name');
@@ -59,6 +63,26 @@ function Branches() {
     }
   }
 
+  async function importFile(f?: File) {
+    if (!f) return;
+    setError(null); setNote(null);
+    try {
+      const wb = await openWorkbook(f);
+      const table = wb.read(wb.sheetNames[0], BRANCH_FIELDS);
+      const { names, skipped } = parseBranches(table.rows, table.headers, autoMap(table.headers, BRANCH_FIELDS), rows.map((r) => r.name));
+      if (names.length === 0) {
+        setNote(skipped.length ? `${t('كل الفروع دي موجودة قبل كده.')} (${skipped.length})` : t('مالقيتش أسماء فروع في الملف. استخدم التمبليت.'));
+        return;
+      }
+      const { error: e } = await supabase.from('branches').insert(names.map((name) => ({ name })));
+      if (e) return setError(e.message);
+      setNote(`${names.length} ${t('فرع اتضافوا.')}${skipped.length ? ` ${skipped.length} ${t('موجودين قبل كده واتخطّوا.')}` : ''}`);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function toggle(b: Branch) {
     const { error: e } = await supabase.from('branches').update({ active: !b.active }).eq('id', b.id);
     if (e) setError(e.message);
@@ -81,6 +105,17 @@ function Branches() {
           {t(ar.add)}
         </button>
       </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => downloadWorkbook([{ name: 'Branches', rows: BRANCH_TEMPLATE_ROWS }], 'branches-template.xlsx')} className="h-12 rounded-xl bg-white font-bold shadow-sm">
+          ⬇ {t('تحميل التمبليت')}
+        </button>
+        <label className="flex h-12 cursor-pointer items-center justify-center rounded-xl bg-brand font-bold text-white">
+          📥 {t('استيراد فروع من Excel')}
+          <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+      </div>
+      {note ? <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">{note}</p> : null}
 
       {error ? (
         <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">

@@ -1,6 +1,6 @@
 /* Breadfast Stock Take service worker: app shell offline + background sync trigger.
    Supabase / API traffic is never cached (different origin, skipped below). */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const STATIC = `bf-static-${VERSION}`;
 const PAGES = `bf-pages-${VERSION}`;
 const SHELL = ['/', '/count/', '/recount/', '/logo.png', '/manifest.webmanifest'];
