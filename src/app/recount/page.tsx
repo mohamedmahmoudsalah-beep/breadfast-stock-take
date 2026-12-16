@@ -7,6 +7,8 @@ import { useAuth } from '@/components/AuthProvider';
 import { usePrefs } from '@/components/Prefs';
 import { useSync } from '@/components/SyncProvider';
 import { CameraScanner } from '@/components/CameraScanner';
+import { PersonGate } from '@/components/PersonGate';
+import { usePerson } from '@/components/PersonProvider';
 import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import { fetchAll } from '@/lib/results';
@@ -23,7 +25,9 @@ import {
 export default function RecountPage() {
   return (
     <AppShell>
-      <Recount />
+      <PersonGate>
+        <Recount />
+      </PersonGate>
     </AppShell>
   );
 }
@@ -38,6 +42,9 @@ function Recount() {
   const { t } = usePrefs();
   const { profile } = useAuth();
   const { db, engine, kick, online } = useSync();
+  const { person } = usePerson();
+  const personId = person?.id ?? null;
+  const who = personId ? { p_person: personId } : {}; // omitted for logins without people (works before migration 0009 too)
   const [branchId, setBranchId] = useState<string | null>(null);
   const [session, setSession] = useState<Sess | null | undefined>(undefined);
   const [items, setItems] = useState<RecountItem[]>([]);
@@ -98,7 +105,7 @@ function Recount() {
       if (!list) list = (await getMeta<RecountItem[]>(db, `recount:${rkey}`)) ?? null;
       if (!list) {
         setLoaded(true);
-        return setMsg(t('محتاج نت مرة واحدة عشان تنزّل قايمة الجولة.'));
+        return setMsg(t('محتاج نت مرة واحدة عشان تنزّل قايمة Check.'));
       }
       roundRef.current = rkey;
       sinceRef.current = null;
@@ -107,14 +114,14 @@ function Recount() {
       setLoaded(true);
     }
     if (!navigator.onLine) return;
-    const { data: st, error: e2 } = await supabase.rpc('recount_state', { p_session: s.id, p_since: sinceRef.current });
+    const { data: st, error: e2 } = await supabase.rpc('recount_state', { p_session: s.id, p_since: sinceRef.current, ...who });
     if (e2 || !st) return;
     const state = st as RecountState;
     setDone((d) => mergeDone(d, state));
     setLocked(state.locked);
     sinceRef.current = new Date(new Date(state.now).getTime() - 5000).toISOString();
     setMsg(null);
-  }, [branchId, db, localDone, t]);
+  }, [branchId, db, localDone, t, personId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     void poll();
@@ -137,7 +144,7 @@ function Recount() {
     if (!navigator.onLine) return setActive(it);
     let r: { ok: boolean; reason?: string; held_by?: string };
     try {
-      const { data, error } = await supabase.rpc('claim_item', { p_session: session!.id, p_product: it.product_id });
+      const { data, error } = await supabase.rpc('claim_item', { p_session: session!.id, p_product: it.product_id, ...who });
       if (error) return setActive(it); // server unreachable: same as offline
       r = data as typeof r;
     } catch {
@@ -168,7 +175,7 @@ function Recount() {
     }
     if (!hit) {
       feedbackFail();
-      return setMsg(t('الصنف ده مش في قايمة الجولة.'));
+      return setMsg(t('الصنف ده مش في قايمة Check.'));
     }
     if (done.has(hit.product_id)) {
       feedbackFail();
@@ -188,6 +195,7 @@ function Recount() {
         payload: {
           session_id: session.id, round_no: session.current_round, product_id: it.product_id, barcode: it.barcode,
           qty, mode: 'set', stand_number: lsGet('bf_stand') ?? null, client_op_id: op_id, client_ts: new Date().toISOString(),
+          ...(personId ? { person_id: personId } : {}),
         },
       },
       { op_id, session_id: session.id, round_no: session.current_round, product_id: it.product_id, name: it.name, qty, mode: 'set', at: Date.now() },
@@ -200,7 +208,7 @@ function Recount() {
 
   async function cancel(it: RecountItem) {
     setActive(null);
-    if (session && navigator.onLine) await supabase.rpc('release_item', { p_session: session.id, p_product: it.product_id });
+    if (session && navigator.onLine) await supabase.rpc('release_item', { p_session: session.id, p_product: it.product_id, ...who });
     void poll();
   }
 
@@ -217,14 +225,14 @@ function Recount() {
   if (session.current_round < 2) {
     return (
       <div className={`${card} space-y-3 text-center`}>
-        <p className="text-lg font-bold">{t('مفيش جولة إعادة جرد شغالة دلوقتي.')}</p>
+        <p className="text-lg font-bold">{t('مفيش Check إعادة جرد شغالة دلوقتي.')}</p>
         <Link href="/count/" className="flex h-14 items-center justify-center rounded-xl bg-brand text-lg font-bold text-white">{t('الجرد')}</Link>
       </div>
     );
   }
 
   if (active) {
-    return <ItemScreen sessionId={session.id} item={active} online={online} onSave={(n) => void save(active, n)} onCancel={() => void cancel(active)} />;
+    return <ItemScreen sessionId={session.id} personId={personId} item={active} online={online} onSave={(n) => void save(active, n)} onCancel={() => void cancel(active)} />;
   }
 
   return (
@@ -235,7 +243,7 @@ function Recount() {
 
       <div className={`${card} space-y-3 p-4`}>
         <div className="flex items-center justify-between">
-          <p className="text-xl font-extrabold">{t('الجولة')} <span dir="ltr">{session.current_round}</span></p>
+          <p className="text-xl font-extrabold">{t('Check')} <span dir="ltr">{session.current_round}</span></p>
           <p dir="ltr" className="font-extrabold text-brand">{fmt(finished, 0)}/{fmt(total, 0)}</p>
         </div>
         <ProgressBar pct={total ? (finished / total) * 100 : 0} />
@@ -316,7 +324,7 @@ function Recount() {
   );
 }
 
-function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: string; item: RecountItem; online: boolean; onSave: (qty: number) => void; onCancel: () => void }) {
+function ItemScreen({ sessionId, personId, item, online, onSave, onCancel }: { sessionId: string; personId: string | null; item: RecountItem; online: boolean; onSave: (qty: number) => void; onCancel: () => void }) {
   const { t } = usePrefs();
   const [qty, setQty] = useState('');
   const [err, setErr] = useState<string | null>(null);
@@ -326,10 +334,10 @@ function ItemScreen({ sessionId, item, online, onSave, onCancel }: { sessionId: 
   // keep the lock alive while the screen is open (it expires after 10 minutes of silence)
   useEffect(() => {
     const id = setInterval(() => {
-      void supabase.rpc('claim_item', { p_session: sessionId, p_product: item.product_id });
+      void supabase.rpc('claim_item', { p_session: sessionId, p_product: item.product_id, ...(personId ? { p_person: personId } : {}) });
     }, 120_000);
     return () => clearInterval(id);
-  }, [item, sessionId]);
+  }, [item, sessionId, personId]);
   useEffect(() => { ref.current?.focus(); }, []);
 
   function submit() {

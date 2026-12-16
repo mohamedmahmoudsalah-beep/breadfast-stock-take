@@ -20,7 +20,7 @@ function Home() {
   const staff = profile.role !== 'counter';
   const cards = [
     { href: '/count/', title: 'ابدأ الجرد', hint: 'سكان الباركود والكميات', show: true, primary: !staff },
-    { href: '/sessions/', title: 'الجلسات ولوحة المتابعة', hint: 'فتح جلسة، النتايج، الجولات، التصدير', show: staff, primary: staff },
+    { href: '/sessions/', title: 'الجلسات ولوحة المتابعة', hint: 'فتح جلسة، النتايج، Checks، التصدير', show: staff, primary: staff },
     { href: '/products/', title: 'المنتجات', hint: 'رفع وتحديث قايمة الأصناف', show: staff, primary: false },
     { href: '/admin/users/', title: 'المستخدمين', hint: 'إضافة وتعديل الصلاحيات', show: profile.role === 'admin', primary: false },
     { href: '/admin/branches/', title: 'الفروع', hint: 'إضافة وتعديل الفروع', show: profile.role === 'admin', primary: false },

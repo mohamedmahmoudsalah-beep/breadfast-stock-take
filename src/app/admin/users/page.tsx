@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { usePrefs } from '@/components/Prefs';
 import { ar, roleLabel } from '@/lib/i18n';
 import { AccessRequests } from '@/components/admin/AccessRequests';
+import { PeopleManager } from '@/components/admin/PeopleManager';
 import type { Branch, Role, UserBranch, UserRow } from '@/lib/types';
 
 export default function UsersPage() {
@@ -37,6 +38,8 @@ function Users() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [peopleOf, setPeopleOf] = useState<UserRow | null>(null);
+  const [peopleCount, setPeopleCount] = useState<Map<string, number>>(new Map());
 
   const load = useCallback(async () => {
     const [u, b, l] = await Promise.all([
@@ -44,6 +47,10 @@ function Users() {
       supabase.from('branches').select('id,name,active').order('name'),
       supabase.from('user_branches').select('user_id,branch_id'),
     ]);
+    const pc = await supabase.rpc('list_counter_people'); // fails quietly before migration 0009
+    const counts = new Map<string, number>();
+    for (const r of (pc.data ?? []) as { user_id: string }[]) counts.set(r.user_id, (counts.get(r.user_id) ?? 0) + 1);
+    setPeopleCount(counts);
     const firstError = u.error ?? b.error ?? l.error;
     if (firstError) setError(firstError.message);
     setUsers((u.data ?? []) as UserRow[]);
@@ -173,6 +180,11 @@ function Users() {
                       {u.role === 'admin' ? ' كل الفروع' : own.length ? ` · ${own.join('، ')}` : ' · من غير فروع'}
                     </p>
                   </div>
+                  {u.role === 'admin' ? null : (
+                    <button onClick={() => setPeopleOf(u)} className="h-12 rounded-xl bg-brand-50 px-3 font-bold text-brand">
+                      👥 {peopleCount.get(u.id) ?? 0}
+                    </button>
+                  )}
                   <button onClick={() => openEdit(u)} className="h-12 rounded-xl bg-mist px-4 font-bold">
                     {t(ar.edit)}
                   </button>
@@ -193,6 +205,8 @@ function Users() {
           </ul>
         )}
       </div>
+
+      {peopleOf ? <PeopleManager user={peopleOf} onClose={() => setPeopleOf(null)} onChanged={() => void load()} /> : null}
 
       {draft ? (
         <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/40 sm:items-center" onClick={() => setDraft(null)}>

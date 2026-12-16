@@ -3,7 +3,7 @@
 PWA لجرد الفروع. **المرحلة 1**: المشروع + قاعدة البيانات + RLS + الدخول بـ Google + Super Admin + إدارة المستخدمين والفروع.
 
 ## الستاك
-Next.js 14 (static export) · Supabase Free · Cloudflare Pages · Tailwind
+Next.js 14 (static export) · Supabase Free · Cloudflare Workers (Static Assets) · Tailwind
 
 ## تشغيل محلي
 ```bash
@@ -19,12 +19,11 @@ npm run typecheck && npm run build
 الأمان:
 - كل الجداول عليها RLS. الـ counter مفيش له أي وصول لـ `snapshot_items` / `product_costs` / `audit_log`.
 - `counts` و`unknown_barcodes` للإضافة فقط (مفيش update ولا delete حتى على مستوى الصلاحيات).
-- اسم الجارد بيتثبّت من حسابه في الـ DB، والـ client مايقدرش ينتحل.
+- اسم الجارد بيتثبّت من حسابه في الـ DB، والـ client مايقدرش ينتحل. لو الإيميل عليه أشخاص (اسم + PIN) الـ DB بيتأكد إن الشخص تابع لنفس الإيميل؛ الـ PIN حماية مسؤولية (مش أمان قوي).
 - الـ Super Admin (`mohamed.mahmoudsalah@breadfast.com`) محمي بـ trigger: مينفعش يتحذف أو يتغيّر دوره أو إيميله أو يتوقف.
 
-## النشر على Cloudflare Pages
-- Build command: `npm run build`
-- Output directory: `out`
+## النشر على Cloudflare Workers
+- Build command: `npm run build` · Deploy command: `npx wrangler deploy` (بيرفع فولدر `out`)
 - Environment variables: `NEXT_PUBLIC_SUPABASE_URL` و `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 
 ## الدخول بـ Google (لسه محتاج إعداد)
@@ -44,7 +43,7 @@ npm run typecheck && npm run build
 ```bash
 npm run typecheck && npm test && npm run build
 ```
-57 اختبار: الحسابات (variance / accuracy / add-set / التوزيع)، تطبيع الباركود وربط الأعمدة، الـ Sync Queue (أوفلاين، تكرار، backoff، صف سام، undo، استمرار بعد إعادة التشغيل)، كتالوج 47 ألف صنف (delta، حذف، باركودات متعددة)، التصدير، وتغطية الترجمة.
+95 اختبار (و129 اختبار DB بـ `bash supabase/tests/run.sh`): الحسابات (variance / accuracy / add-set / التوزيع)، تطبيع الباركود وربط الأعمدة، الـ Sync Queue (أوفلاين، تكرار، backoff، صف سام، undo، استمرار بعد إعادة التشغيل)، كتالوج 47 ألف صنف (delta، حذف، باركودات متعددة)، التصدير، وتغطية الترجمة.
 اختبارات الـ DB (RLS، الجولات، النتايج، upsert_costs) اتعملت على Supabase بـ rollback ونتايجها في ملخص التسليم.
 
 ## افتراضات محتاجة مراجعة (الشيت الأصلي خاص ومقدرتش أقراه)

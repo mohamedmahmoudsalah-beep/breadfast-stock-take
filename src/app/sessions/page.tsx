@@ -85,7 +85,7 @@ function Sessions() {
                 <Link href={`/session/?s=${r.id}`} className="flex min-h-16 items-center gap-3 p-4 hover:bg-mist">
                   <span className="min-w-0 flex-1 truncate text-lg font-bold">{r.branches?.name}</span>
                   <span dir="ltr" className="text-sm text-ink/60">{dateLabel(r.session_date, r.day_no)}</span>
-                  <span dir="ltr" className="text-sm font-bold">R{r.current_round}</span>
+                  <span dir="ltr" className="text-sm font-bold">C{r.current_round}</span>
                   <span className={`rounded-full px-3 py-1 text-sm font-bold ${r.status === 'open' ? 'bg-emerald-50 text-emerald-700' : 'bg-mist text-ink/60'}`}>{r.status === 'open' ? t('مفتوحة') : t('مقفولة')}</span>
                 </Link>
               </li>

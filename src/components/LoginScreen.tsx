@@ -3,6 +3,7 @@
 import { useAuth } from './AuthProvider';
 import { usePrefs } from './Prefs';
 import { ar } from '@/lib/i18n';
+import { InstallButton } from './InstallButton';
 
 export function LoginScreen() {
   const { signIn, error } = useAuth();
@@ -23,6 +24,7 @@ export function LoginScreen() {
           <GoogleMark />
           {t(ar.signInGoogle)}
         </button>
+        <div className="mt-3"><InstallButton variant="wide" /></div>
         {error ? (
           <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}

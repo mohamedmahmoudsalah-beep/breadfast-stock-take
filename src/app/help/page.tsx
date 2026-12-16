@@ -62,10 +62,10 @@ const STEPS: Step[] = [
   },
   {
     title: ['٦) ابعت الزيادات والنواقص والميسنج للجاردين', '6) Send excess, shortage and missing items back to the counters'],
-    where: ['/sessions/', 'الجلسة ← الجولات', 'Session → Rounds'],
+    where: ['/sessions/', 'الجلسة ← Checks', 'Session → Checks'],
     body: [
       ['اختار اللي عاوزه (زيادات / نواقص / مجرود وملوش سيستم / ما اتجردش) وهتشوف عدد كل نوع.', 'Tick what you want (excess / shortage / counted-without-system / not counted); each shows its count.'],
-      ['اضغط "ابدأ الجولة". الجاردين هيلاقوا "قايمة الجولة" مقسّمة بالكاتيجوري وفيها صورة الصنف.', 'Press "Start round". Counters get a "Round list" grouped by category, with the product image.'],
+      ['اضغط "ابدأ Check". الجاردين هيلاقوا "قايمة Check" مقسّمة بالكاتيجوري وفيها صورة الصنف.', 'Press "Start check". Counters get a "Check list" grouped by category, with the product image.'],
       ['الجارد بيشوف الصنف زيادة ولا نقص وآخر عدد اتجرد (للقراءة بس)، ومبيشوفش كمية السيستم.', 'The counter sees whether it is excess or shortage and the last counted quantity (read-only), never the system quantity.'],
       ['أول ما جارد يفتح صنف بيتقفل على الباقي، ولما يحفظ الصنف بيختفي من القايمة عند الكل.', 'When a counter opens an item it is locked for the others; after saving it disappears from everyone’s list.'],
       ['لو اتنين جردوا نفس الصنف، هيظهر لك كارت "أصناف اتجردت مرتين" وانت تختار الكمية الصح.', 'If two people counted the same item a card appears and you pick the right quantity.'],
@@ -84,8 +84,8 @@ const STEPS: Step[] = [
   {
     title: ['٨) اقفل الجلسة', '8) Close the session'],
     body: [
-      ['بعد ما تحمّل وتراجع، اقفل الجلسة من تاب الجولات. بعد القفل مفيش جرد جديد.', 'After downloading and reviewing, close the session from the Rounds tab. No new counts after that.'],
-      ['السوبر أدمن: من تاب "السيستم" زرار "حمّل الداتا وامسح الجلسة" بيحمّل كل الشيتات وبعدها يمسح الجلسة بالكامل (السحبة والجولات والكميات) بالباسورد. مفيش حاجة بتفضل منها.', 'Super admin: the "Download and wipe session" button on the System tab downloads every sheet, then deletes the whole session (system pull, rounds, counts) with the password. Nothing is kept.'],
+      ['بعد ما تحمّل وتراجع، اقفل الجلسة من تاب Checks. بعد القفل مفيش جرد جديد.', 'After downloading and reviewing, close the session from the Checks tab. No new counts after that.'],
+      ['السوبر أدمن: من تاب "السيستم" زرار "حمّل الداتا وامسح الجلسة" بيحمّل كل الشيتات وبعدها يمسح الجلسة بالكامل (السحبة و Checks والكميات) بالباسورد. مفيش حاجة بتفضل منها.', 'Super admin: the "Download and wipe session" button on the System tab downloads every sheet, then deletes the whole session (system pull, checks, counts) with the password. Nothing is kept.'],
     ],
   },
   {

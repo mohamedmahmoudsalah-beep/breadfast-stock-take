@@ -3,6 +3,7 @@ import './globals.css';
 import { AuthProvider } from '@/components/AuthProvider';
 import { PrefsProvider } from '@/components/Prefs';
 import { SyncProvider } from '@/components/SyncProvider';
+import { PersonProvider } from '@/components/PersonProvider';
 import { PwaRegister } from '@/components/PwaRegister';
 
 export const metadata: Metadata = {
@@ -31,7 +32,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <PrefsProvider>
           <AuthProvider>
-            <SyncProvider>{children}</SyncProvider>
+            <SyncProvider>
+              <PersonProvider>{children}</PersonProvider>
+            </SyncProvider>
           </AuthProvider>
         </PrefsProvider>
         <PwaRegister />

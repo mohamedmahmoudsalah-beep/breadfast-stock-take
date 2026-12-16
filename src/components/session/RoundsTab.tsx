@@ -77,7 +77,7 @@ export function RoundsTab({
 
   async function start() {
     if (!candidates.length) return;
-    if (!window.confirm(`${t('هتبدأ الجولة')} ${round + 1} ${t('بـ')} ${candidates.length} ${t('صنف. الجاردين هيشوفوا القايمة بس. متأكد؟')}`)) return;
+    if (!window.confirm(`${t('هتبدأ Check')} ${round + 1} ${t('بـ')} ${candidates.length} ${t('صنف. الجاردين هيشوفوا القايمة بس. متأكد؟')}`)) return;
     setBusy(true); setErr(null);
     const meta = new Map(candidates.map((c) => [c.product_id, { kind: c.kind, dir: c.dir }]));
     const items = (assign ? distributeByCategory(candidates, [...chosen]) : candidates.map((c) => ({ product_id: c.product_id, assigned_to: null }))).map((x) => ({ ...x, kind: meta.get(x.product_id)?.kind, dir: meta.get(x.product_id)?.dir }));
@@ -113,7 +113,7 @@ export function RoundsTab({
     <div className="space-y-4">
       <ErrorBox>{err}</ErrorBox>
       <div className={`${card} space-y-4`}>
-        <h2 className="text-xl font-extrabold">{t('ابعت للجرد التاني')} <span dir="ltr" className="text-brand">(R{round} → R{round + 1})</span></h2>
+        <h2 className="text-xl font-extrabold">{t('ابعت للجرد التاني')} <span dir="ltr" className="text-brand">(C{round} → C{round + 1})</span></h2>
         {closed ? <ErrorBox>{t('الجلسة مقفولة.')}</ErrorBox> : null}
         <p className="text-sm text-ink/70">{t('اختار اللي عاوز الجاردين يجرّدوه تاني. هيظهر لهم في قايمة مقسّمة بالكاتيجوري.')}</p>
         {([
@@ -141,12 +141,12 @@ export function RoundsTab({
           </div>
         ) : null}
         <p className="text-lg font-bold">{t('عدد الأصناف:')} <span dir="ltr" className="text-brand">{fmt(candidates.length, 0)}</span></p>
-        <Btn className="h-14 w-full text-lg" disabled={busy || closed || candidates.length === 0} onClick={() => void start()}>{t('ابدأ الجولة')} {round + 1}</Btn>
+        <Btn className="h-14 w-full text-lg" disabled={busy || closed || candidates.length === 0} onClick={() => void start()}>{t('ابدأ Check')} {round + 1}</Btn>
       </div>
 
       {round >= 2 && status ? (
         <div className={`${card} space-y-3`}>
-          <h3 className="text-lg font-extrabold">{t('حالة الجولة')} <span dir="ltr" className="text-brand">R{round}</span></h3>
+          <h3 className="text-lg font-extrabold">{t('حالة Check')} <span dir="ltr" className="text-brand">C{round}</span></h3>
           <ProgressBar pct={status.total ? (status.done / status.total) * 100 : 0} />
           <p className="font-bold"><span dir="ltr" className="text-brand">{fmt(status.done, 0)}/{fmt(status.total, 0)}</span> {t('صنف اتجرد')} · {t('جوّه دلوقتي:')} <span dir="ltr">{status.locked.length}</span></p>
         </div>
@@ -177,12 +177,12 @@ export function RoundsTab({
       {round >= 2 ? (
         <div className={`${card} space-y-3`}>
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-extrabold">{t('مقارنة الجولات')}</h3>
+            <h3 className="text-lg font-extrabold">{t('مقارنة Checks')}</h3>
             <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-5 w-5 accent-brand" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />{t('الاختلافات بس')}</label>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[420px] text-sm">
-              <thead className="bg-mist"><tr><th className="px-3 py-2 text-start">{t('الصنف')}</th>{pivot.rounds.map((r) => <th key={r} dir="ltr" className="px-3 py-2 text-end">R{r}</th>)}</tr></thead>
+              <thead className="bg-mist"><tr><th className="px-3 py-2 text-start">{t('الصنف')}</th>{pivot.rounds.map((r) => <th key={r} dir="ltr" className="px-3 py-2 text-end">C{r}</th>)}</tr></thead>
               <tbody>
                 {pivot.list.slice(0, 300).map((x) => (
                   <tr key={x.id} className="border-t border-black/5">

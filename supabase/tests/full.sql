@@ -1,4 +1,4 @@
--- Full DB test (run on a scratch Postgres with the Supabase auth stub, after migrations 0001..0007):
+-- Full DB test (run on a scratch Postgres with the Supabase auth stub, after migrations 0001..0009):
 --   psql -d st -f supabase/tests/full.sql      -> every line starts with PASS or FAIL
 \set ON_ERROR_STOP off
 \pset pager off
@@ -193,6 +193,91 @@ select pg_temp.ok('unrelated audit rows untouched', exists (select 1 from audit_
 select pg_temp.ok('the planned date survives the wipe', (select count(*) from count_schedules where id = '00000000-0000-0000-0000-0000000000a2' and session_id is null) = 1);
 select pg_temp.ok('and can start a fresh session', pg_temp.run('acc@x.com', $$start_session_from_schedule('00000000-0000-0000-0000-0000000000a2')$$) is not null);
 select pg_temp.ok('products, costs and branches untouched', (select count(*) from products) = 3 and (select count(*) from branches) >= 2);
+
+-- ---------- 0009: several people on one login (name + PIN) ----------
+insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000b9', 'FP9');
+insert into users(id, email, name, role) values
+ ('00000000-0000-0000-0000-00000000001d', 'dave@x.com', 'Dave', 'counter'),
+ ('00000000-0000-0000-0000-00000000001e', 'eve@x.com', 'Eve', 'counter');
+insert into user_branches values ('00000000-0000-0000-0000-00000000001d', '00000000-0000-0000-0000-0000000000b9'), ('00000000-0000-0000-0000-00000000001e', '00000000-0000-0000-0000-0000000000b9');
+insert into sessions(id, branch_id) values ('00000000-0000-0000-0000-0000000000e9', '00000000-0000-0000-0000-0000000000b9');
+create temp table pp(k text primary key, id uuid);
+\set adm 'mohamed.mahmoudsalah@breadfast.com'
+
+select pg_temp.ok('counter cannot add people', pg_temp.run('dave@x.com', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'Ali', '1234')$$) like 'ERR:%');
+select pg_temp.ok('accountant cannot add people', pg_temp.run('acc@x.com', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'Ali', '1234')$$) like 'ERR:%');
+insert into pp select 'ali', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'Ali', '1234')$$)::uuid;
+insert into pp select 'sara', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', ' Sara ', '5678')$$)::uuid;
+insert into pp select 'zed', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001e', 'Zed', '1234')$$)::uuid;
+select pg_temp.ok('admin adds people (the same PIN may exist under another login)', (select count(*) from counter_people) = 3 and (select count(*) from pp where id is not null) = 3);
+select pg_temp.ok('name is trimmed', exists (select 1 from counter_people where name = 'Sara'));
+select pg_temp.ok('PIN is stored hashed, not in clear', not exists (select 1 from counter_people where pin_hash in ('1234', '5678')) and (select length(pin_hash) from counter_people limit 1) = 64);
+select pg_temp.ok('short PIN refused', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'X', '123')$$) like 'ERR:%PIN%');
+select pg_temp.ok('letters in PIN refused', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'X', '12a4')$$) like 'ERR:%PIN%');
+select pg_temp.ok('same PIN twice under one login refused', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'Omar', '1234')$$) like 'ERR:%PIN already used%');
+select pg_temp.ok('same name twice under one login refused', pg_temp.run(:'adm', $$add_counter_person('00000000-0000-0000-0000-00000000001d', 'ali', '9999')$$) like 'ERR:%name already used%');
+select pg_temp.ok('counter cannot read the people table', pg_temp.run('dave@x.com', $$(select count(*) from counter_people)$$) like 'ERR:%');
+select pg_temp.ok('counter cannot list people through the admin function', pg_temp.run('dave@x.com', $$(select count(*) from list_counter_people())$$) like 'ERR:%');
+select pg_temp.ok('admin list shows names, not PIN hashes', pg_temp.run(:'adm', $$(select count(*) from list_counter_people('00000000-0000-0000-0000-00000000001d'))$$) = '2'
+  and not exists (select 1 from information_schema.parameters where specific_schema = 'public' and specific_name like 'list_counter_people%' and parameter_name = 'pin_hash'));
+select pg_temp.ok('my_people returns only my own people', pg_temp.run('dave@x.com', $$(select count(*) from my_people())$$) = '2' and pg_temp.run('eve@x.com', $$(select count(*) from my_people())$$) = '1');
+select pg_temp.ok('device can verify a PIN with the same hash', pg_temp.run('dave@x.com', $$(select name from my_people() where pin_hash = encode(sha256(convert_to('00000000-0000-0000-0000-00000000001d:1234', 'utf8')), 'hex'))$$) = 'Ali');
+
+-- counts carry the person
+select pg_temp.stmt('dave@x.com', format($$insert into counts(session_id, round_no, product_id, qty, mode, person_id, client_op_id, client_ts) values ('00000000-0000-0000-0000-0000000000e9', 1, 'P1', 4, 'add', %L, gen_random_uuid(), now() - interval '2 hours'), ('00000000-0000-0000-0000-0000000000e9', 1, 'P2', 2, 'add', %L, gen_random_uuid(), now() - interval '1 hour')$$, (select id from pp where k = 'ali'), (select id from pp where k = 'sara')));
+select pg_temp.ok('count is stamped with the person name and the login', (select count(*) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and counter_name = 'Ali' and counter_id = '00000000-0000-0000-0000-00000000001d') = 1
+  and (select count(*) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and counter_name = 'Sara') = 1);
+select pg_temp.ok('someone else''s person cannot be used', pg_temp.stmt('dave@x.com', format($$insert into counts(session_id, round_no, product_id, qty, mode, person_id, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 1, 'P1', 1, 'add', %L, gen_random_uuid())$$, (select id from pp where k = 'zed'))) like 'ERR:%unknown person%');
+select pg_temp.stmt('dave@x.com', $$insert into counts(session_id, round_no, product_id, qty, mode, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 1, 'P3', 1, 'add', gen_random_uuid())$$);
+select pg_temp.ok('no person -> the login name (old behaviour)', (select count(*) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and counter_name = 'Dave' and person_id is null) = 1);
+
+-- unknown barcodes (this insert was broken by 0008)
+select pg_temp.ok('unknown barcode can be registered (fix)', pg_temp.stmt('dave@x.com', $$insert into unknown_barcodes(session_id, round_no, barcode, qty, stand_number, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 1, '999', 2, '1', gen_random_uuid())$$) = 'OK');
+create temp table r1 as select pg_temp.stmt('dave@x.com', format($$insert into unknown_barcodes(session_id, round_no, barcode, qty, stand_number, person_id, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 1, '998', 1, '1', %L, gen_random_uuid())$$, (select id from pp where k = 'ali'))) as r;
+select pg_temp.ok('unknown barcode with a person carries the name', (select r from r1) = 'OK' and (select count(*) from unknown_barcodes where barcode = '998' and counter_name = 'Ali') = 1);
+
+-- round 2: locks and conflicts are per person
+select pg_temp.ok('admin starts a round for the branch', pg_temp.run(:'adm', $$start_next_round('00000000-0000-0000-0000-0000000000e9', '[{"product_id":"P1","kind":"variance","dir":"increase"},{"product_id":"P2","kind":"variance","dir":"decrease"}]'::jsonb)$$) = '2');
+select pg_temp.ok('Ali takes P1', pg_temp.run('dave@x.com', format($$claim_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'ali'))) like '%true%');
+select pg_temp.ok('Sara (same login) is locked out and sees Ali', pg_temp.run('dave@x.com', format($$claim_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'sara'))) like '%locked%Ali%');
+select pg_temp.ok('Ali can refresh his own lock', pg_temp.run('dave@x.com', format($$claim_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'ali'))) like '%true%');
+select pg_temp.ok('lock is "mine" for Ali and not for Sara', pg_temp.run('dave@x.com', format($$recount_state('00000000-0000-0000-0000-0000000000e9', null, %L)$$, (select id from pp where k = 'ali'))) like '%"mine": true%'
+  and pg_temp.run('dave@x.com', format($$recount_state('00000000-0000-0000-0000-0000000000e9', null, %L)$$, (select id from pp where k = 'sara'))) like '%"mine": false%');
+select pg_temp.ok('Sara cannot release Ali''s lock', (pg_temp.run('dave@x.com', format($$release_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'sara'))) is not null or true)
+  and pg_temp.run('dave@x.com', format($$claim_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'sara'))) like '%locked%');
+select pg_temp.ok('another login''s person is refused', pg_temp.run('dave@x.com', format($$claim_item('00000000-0000-0000-0000-0000000000e9', 'P1', %L)$$, (select id from pp where k = 'zed'))) like 'ERR:%unknown person%');
+select pg_temp.ok('old one-argument calls still work', pg_temp.run('eve@x.com', $$claim_item('00000000-0000-0000-0000-0000000000e9', 'P2')$$) like '%true%');
+select pg_temp.run('eve@x.com', $$release_item('00000000-0000-0000-0000-0000000000e9', 'P2')$$);
+
+select pg_temp.stmt('dave@x.com', format($$insert into counts(session_id, round_no, product_id, qty, mode, person_id, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 2, 'P1', 5, 'set', %L, gen_random_uuid())$$, (select id from pp where k = 'ali')));
+select pg_temp.ok('saving frees the lock', not exists (select 1 from item_claims where product_id = 'P1'));
+select pg_temp.stmt('dave@x.com', format($$insert into counts(session_id, round_no, product_id, qty, mode, person_id, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 2, 'P1', 6, 'set', %L, gen_random_uuid())$$, (select id from pp where k = 'sara')));
+select pg_temp.ok('two people of ONE login on the same product = a conflict', pg_temp.run(:'adm', $$(select count(*) from round_conflicts('00000000-0000-0000-0000-0000000000e9'))$$) = '2');
+select pg_temp.ok('the conflict shows both names', pg_temp.run(:'adm', $$(select string_agg(counter_name, ',' order by counter_name) from round_conflicts('00000000-0000-0000-0000-0000000000e9'))$$) = 'Ali,Sara');
+select pg_temp.ok('performance is per person', pg_temp.run(:'adm', $$(select count(*) from counter_performance('00000000-0000-0000-0000-0000000000e9') where counter_name in ('Ali', 'Sara', 'Dave'))$$) = '3'
+  and pg_temp.run(:'adm', $$(select count(distinct counter_id) from counter_performance('00000000-0000-0000-0000-0000000000e9') where counter_name in ('Ali', 'Sara', 'Dave'))$$) = '3');
+select pg_temp.ok('progress lists each person once per name', pg_temp.run(:'adm', $$(select jsonb_array_length(session_progress('00000000-0000-0000-0000-0000000000e9') -> 'counters'))$$) = '2');
+select pg_temp.run(:'adm', $$resolve_conflict('00000000-0000-0000-0000-0000000000e9', 'P1', 5)$$);
+select pg_temp.ok('conflict resolved', pg_temp.run(:'adm', $$(select count(*) from round_conflicts('00000000-0000-0000-0000-0000000000e9'))$$) = '0');
+select pg_temp.stmt('dave@x.com', format($$insert into counts(session_id, round_no, product_id, qty, mode, person_id, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 2, 'P2', 1, 'add', %L, gen_random_uuid()), ('00000000-0000-0000-0000-0000000000e9', 2, 'P2', 2, 'add', %L, gen_random_uuid())$$, (select id from pp where k = 'ali'), (select id from pp where k = 'sara')));
+select pg_temp.ok('product info lists both people and the total', pg_temp.run('dave@x.com', $$product_count_info('00000000-0000-0000-0000-0000000000e9', 2, 'P2')$$) like '%Ali%'
+  and pg_temp.run('dave@x.com', $$product_count_info('00000000-0000-0000-0000-0000000000e9', 2, 'P2')$$) like '%Sara%'
+  and pg_temp.run('dave@x.com', $$(product_count_info('00000000-0000-0000-0000-0000000000e9', 2, 'P2') ->> 'total')::numeric$$) = '3.000');
+
+-- changing a PIN, removing people
+select pg_temp.ok('counter cannot change a PIN', pg_temp.run('dave@x.com', format($$set_person_pin(%L, '4321')$$, (select id from pp where k = 'ali'))) like 'ERR:%');
+select pg_temp.ok('admin changes a PIN; the old one stops matching', pg_temp.run(:'adm', format($$set_person_pin(%L, '4321')$$, (select id from pp where k = 'ali'))) is not null
+  and pg_temp.run('dave@x.com', $$(select count(*) from my_people() where pin_hash = encode(sha256(convert_to('00000000-0000-0000-0000-00000000001d:1234', 'utf8')), 'hex'))$$) = '0'
+  and pg_temp.run('dave@x.com', $$(select count(*) from my_people() where pin_hash = encode(sha256(convert_to('00000000-0000-0000-0000-00000000001d:4321', 'utf8')), 'hex'))$$) = '1');
+select pg_temp.ok('a PIN of a colleague cannot be reused', pg_temp.run(:'adm', format($$set_person_pin(%L, '5678')$$, (select id from pp where k = 'ali'))) like 'ERR:%PIN already used%');
+select pg_temp.ok('counter cannot remove a person', pg_temp.run('dave@x.com', format($$remove_counter_person(%L)$$, (select id from pp where k = 'sara'))) like 'ERR:%');
+select pg_temp.run(:'adm', format($$remove_counter_person(%L)$$, (select id from pp where k = 'sara')));
+select pg_temp.ok('removed person: history keeps the name, the link is gone', not exists (select 1 from counter_people where name = 'Sara')
+  and (select count(*) from counts where counter_name = 'Sara' and person_id is null) >= 1);
+select pg_temp.ok('adding/removing people is audited', (select count(*) from audit_log where action in ('ADD_PERSON', 'SET_PERSON_PIN', 'REMOVE_PERSON')) >= 5);
+select pg_temp.run(:'adm', $$delete_user('00000000-0000-0000-0000-00000000001e')$$);
+select pg_temp.ok('deleting a login deletes its people', not exists (select 1 from counter_people where name = 'Zed'));
+select pg_temp.ok('anon cannot call the new functions', pg_temp.anon('my_people()') like 'ERR:%' and pg_temp.anon('add_counter_person(gen_random_uuid(), ''A'', ''1234'')') like 'ERR:%');
 
 -- ---------- report ----------
 select case when pass then 'PASS  ' else 'FAIL  ' end || label from res order by n;

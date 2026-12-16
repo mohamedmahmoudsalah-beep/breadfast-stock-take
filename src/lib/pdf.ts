@@ -1,5 +1,6 @@
 import type { Sheet } from './export';
 import { fitColumnWidths, isNumericColumn } from './pdfLayout';
+import { saveBlob } from './download';
 
 async function loadLogo(): Promise<string | null> {
   try {
@@ -24,7 +25,7 @@ async function loadLogo(): Promise<string | null> {
  */
 export async function downloadSheetPdf(sheet: Sheet, title: string, filename: string) {
   const doc = await buildSheetPdf(sheet, title, await loadLogo());
-  return doc;
+  saveBlob(doc.output('blob'), filename);
 }
 
 export async function buildSheetPdf(sheet: Sheet, title: string, logo: string | null) {

@@ -56,7 +56,7 @@ export function DashboardTab({ sessionId, rows }: { sessionId: string; rows: Res
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={t('اتجرد')} value={fmt(pr.counted, 0)} tone="good" />
         <Stat label={t('المتبقي')} value={fmt(pr.remaining, 0)} tone={pr.remaining ? 'warn' : 'good'} />
-        <Stat label={t('الجولة')} value={p?.round ?? '—'} />
+        <Stat label={t('Check')} value={p?.round ?? '—'} />
         <Stat label={t('باركود غير معروف')} value={p?.unknown ?? 0} tone={p?.unknown ? 'bad' : undefined} />
       </div>
 

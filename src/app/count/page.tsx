@@ -7,6 +7,8 @@ import { useAuth } from '@/components/AuthProvider';
 import { usePrefs } from '@/components/Prefs';
 import { useSync } from '@/components/SyncProvider';
 import { CameraScanner } from '@/components/CameraScanner';
+import { PersonGate } from '@/components/PersonGate';
+import { usePerson } from '@/components/PersonProvider';
 import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import { getMeta, setMeta, type MyCount } from '@/lib/db';
@@ -18,7 +20,9 @@ import type { Branch } from '@/lib/types';
 export default function CountPage() {
   return (
     <AppShell>
-      <CountScreen />
+      <PersonGate>
+        <CountScreen />
+      </PersonGate>
     </AppShell>
   );
 }
@@ -51,6 +55,7 @@ const ls = {
 
 function CountScreen() {
   const { profile } = useAuth();
+  const { person } = usePerson();
   const { t } = usePrefs();
   const { db, engine, state, online, kick } = useSync();
   const staff = profile?.role !== 'counter';
@@ -202,7 +207,7 @@ function CountScreen() {
         <div>
           <p className="text-xl font-extrabold">{branchName}</p>
           <p className="text-sm text-ink/70">
-            {t('استاند')} <span dir="ltr" className="font-bold">{stand}</span> · {t('الجولة')} <span dir="ltr" className="font-bold">{round}</span>
+            {t('استاند')} <span dir="ltr" className="font-bold">{stand}</span> · {t('Check')} <span dir="ltr" className="font-bold">{round}</span>
           </p>
         </div>
         <Btn variant="soft" onClick={() => setEditingSetup(true)}>{t('تغيير الفرع / الاستاند')}</Btn>
@@ -215,19 +220,20 @@ function CountScreen() {
         </div>
       ) : session.current_round > 1 && !staff ? (
         <div className={`${card} space-y-3`}>
-          <p className="text-xl font-extrabold">{t('الجولة')} <span dir="ltr">{session.current_round}</span> {t('شغالة')}</p>
-          <p className="text-sm text-ink/70">{t('افتح قايمة الجولة، اختار الكاتيجوري وجرّد الأصناف المطلوبة.')}</p>
-          <Link href="/recount/" className="flex h-16 items-center justify-center rounded-xl bg-brand text-xl font-bold text-white">{t('قايمة الجولة')}</Link>
+          <p className="text-xl font-extrabold">{t('Check')} <span dir="ltr">{session.current_round}</span> {t('شغالة')}</p>
+          <p className="text-sm text-ink/70">{t('افتح قايمة Check، اختار الكاتيجوري وجرّد الأصناف المطلوبة.')}</p>
+          <Link href="/recount/" className="flex h-16 items-center justify-center rounded-xl bg-brand text-xl font-bold text-white">{t('قايمة Check')}</Link>
         </div>
       ) : (
         <>
           {session.current_round > 1 ? (
-            <Link href="/recount/" className="flex h-14 items-center justify-center rounded-xl bg-brand-50 text-lg font-bold text-brand">{t('قايمة الجولة')} →</Link>
+            <Link href="/recount/" className="flex h-14 items-center justify-center rounded-xl bg-brand-50 text-lg font-bold text-brand">{t('قايمة Check')} →</Link>
           ) : null}
           <Scanner
           session={session}
           stand={stand}
           staff={!!staff}
+          personId={person?.id ?? null}
           roundList={roundList}
           onSaved={kick}
           engine={engine}
@@ -283,9 +289,9 @@ function Setup({ branches, branchId, stand, onDone }: { branches: Branch[]; bran
 }
 
 function Scanner({
-  session, stand, staff, roundList, onSaved, engine, pending, online,
+  session, stand, staff, personId, roundList, onSaved, engine, pending, online,
 }: {
-  session: SessionInfo; stand: string; staff: boolean; roundList: string[] | null; onSaved: () => void;
+  session: SessionInfo; stand: string; staff: boolean; personId: string | null; roundList: string[] | null; onSaved: () => void;
   engine: ReturnType<typeof useSync>['engine']; pending: number; online: boolean;
 }) {
   const { t, lang } = usePrefs();
@@ -348,6 +354,7 @@ function Scanner({
       setExisting(null);
       setScanned(c);
       setUnknown(c);
+      setCode(c);
       setQty('');
       return;
     }
@@ -355,7 +362,7 @@ function Scanner({
     setUnknown(null);
     setScanned(c);
     setFound(p);
-    setCode('');
+    setCode(c); // the number stays on screen while the quantity is typed
     // already counted in this round? (everyone's total + who) — never shows system qty
     const local = (await db.getAllFromIndex('mycounts', 'by-session', session.id)).filter((m) => m.round_no === round && m.product_id === p.product_id);
     const pendingIds = new Set((await db.getAll('queue')).map((o) => o.op_id));
@@ -397,6 +404,7 @@ function Scanner({
         payload: {
           session_id: session.id, round_no: round, product_id: found.product_id, barcode: scanned || null,
           qty: q, mode, stand_number: stand, client_op_id: op_id, client_ts: new Date().toISOString(),
+          ...(personId ? { person_id: personId } : {}),
         },
       },
       { op_id, session_id: session.id, round_no: round, product_id: found.product_id, name: found.name, qty: q, mode, at: Date.now() },
@@ -415,7 +423,7 @@ function Scanner({
     await engine.enqueue({
       op_id,
       kind: 'unknown',
-      payload: { session_id: session.id, round_no: round, barcode: unknown, qty: q, stand_number: stand, client_op_id: op_id },
+      payload: { session_id: session.id, round_no: round, barcode: unknown, qty: q, stand_number: stand, client_op_id: op_id, ...(personId ? { person_id: personId } : {}) },
     });
     feedbackOk();
     onSaved();
@@ -467,9 +475,9 @@ function Scanner({
             if (e.key === 'Enter') {
               e.preventDefault();
               void onScan(code);
-              setCode('');
             }
           }}
+          onFocus={(e) => e.currentTarget.select()} /* the next scan replaces the old number */
           inputMode={kbd ? 'text' : 'none'}
           autoComplete="off"
           autoCapitalize="off"
@@ -493,7 +501,7 @@ function Scanner({
             <p className="text-xs text-ink/70">
               {found.internal_category ?? '—'} · ID <span dir="ltr" className="font-bold">{found.product_id}</span>
             </p>
-            {!inList ? <p className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-bold text-amber-700">{t('الصنف ده مش في قايمة المطلوب في الجولة دي.')}</p> : null}
+            {!inList ? <p className="rounded-lg bg-amber-50 px-2 py-1 text-sm font-bold text-amber-700">{t('الصنف ده مش في قايمة المطلوب في Check دي.')}</p> : null}
           </div>
         ) : unknown ? (
           <div className="space-y-1 rounded-xl border-2 border-red-300 bg-red-50 p-3">

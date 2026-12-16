@@ -5,11 +5,13 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { usePrefs } from './Prefs';
 import { useSync } from './SyncProvider';
+import { usePerson } from './PersonProvider';
 import { ar, roleLabel } from '@/lib/i18n';
 import { Splash } from './Splash';
 import { LoginScreen } from './LoginScreen';
 import { DeniedScreen } from './DeniedScreen';
 import { PendingScreen } from './PendingScreen';
+import { InstallButton } from './InstallButton';
 import type { Role } from '@/lib/types';
 
 export function SyncBadge({ compact = false }: { compact?: boolean }) {
@@ -45,6 +47,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
   const { status, profile, signOut } = useAuth();
   const { t, lang, toggleLang, dark, toggleDark } = usePrefs();
   const { state } = useSync();
+  const { person } = usePerson();
   const path = usePathname();
 
   if (status === 'loading') return <Splash label={t(ar.loading)} />;
@@ -57,7 +60,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
   const links = [
     { href: '/', label: ar.home, show: true },
     { href: '/count/', label: 'الجرد', show: true },
-    { href: '/recount/', label: 'قايمة الجولة', show: true },
+    { href: '/recount/', label: 'قايمة Check', show: true },
     { href: '/sessions/', label: 'الجلسات', show: staff },
     { href: '/products/', label: 'المنتجات', show: staff },
     { href: '/help/', label: 'مساعدة', show: staff },
@@ -77,9 +80,10 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="h-9 w-9 rounded-xl" />
           <div className="min-w-0 flex-1 leading-tight">
-            <p className="truncate text-sm font-bold">{profile.name}</p>
+            <p className="truncate text-sm font-bold">{person ? `👤 ${person.name}` : profile.name}</p>
             <p className="text-xs text-white/80">{t(roleLabel[profile.role])}</p>
           </div>
+          <InstallButton />
           <button onClick={toggleLang} aria-label="language" className="h-10 w-10 rounded-xl bg-white/15 text-xs font-extrabold hover:bg-white/25">
             {lang === 'ar' ? 'EN' : 'عربي'}
           </button>
@@ -90,14 +94,14 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
             {t(ar.signOut)}
           </button>
         </div>
-        <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-2 pb-1.5">
+        <nav className="mx-auto flex max-w-5xl flex-wrap gap-1 px-2 pb-1.5">
           {links.map((l) => {
             const active = l.href === '/' ? path === '/' : path.startsWith(l.href.replace(/\/$/, ''));
             return (
               <Link
                 key={l.href}
                 href={l.href}
-                className={`flex h-10 shrink-0 items-center rounded-xl px-3 text-sm font-bold ${active ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/15'}`}
+                className={`flex h-10 min-w-[22%] flex-1 items-center justify-center rounded-xl px-2 text-center text-sm font-bold ${active ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/15'}`}
               >
                 {t(l.label)}
               </Link>

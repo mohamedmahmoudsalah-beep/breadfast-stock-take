@@ -108,7 +108,7 @@ function SessionView() {
         <div>
           <Link href="/sessions/" className="text-sm font-bold text-brand">← {t('الجلسات')}</Link>
           <h1 className="text-2xl font-extrabold">{sess.branches?.name} <span dir="ltr" className="text-base font-semibold text-ink/60">{dateLabel(sess.session_date, sess.day_no)}</span></h1>
-          <p className="text-sm font-semibold text-ink/70">{t('الجولة')} <span dir="ltr">{sess.current_round}</span> · {closed ? t('مقفولة') : t('مفتوحة')}</p>
+          <p className="text-sm font-semibold text-ink/70">{t('Check')} <span dir="ltr">{sess.current_round}</span> · {closed ? t('مقفولة') : t('مفتوحة')}</p>
         </div>
         <Btn disabled={exporting || rows.length === 0} onClick={() => void exportXlsx()}>{exporting ? '…' : `⬇ ${t('تصدير Excel')}`}</Btn>
       </div>
@@ -120,7 +120,7 @@ function SessionView() {
           { id: 'dash', label: t('لوحة المتابعة') },
           { id: 'results', label: t('النتايج'), badge: notCounted || undefined },
           { id: 'alldata', label: 'ALL DATA' },
-          { id: 'rounds', label: t('الجولات') },
+          { id: 'rounds', label: t('Checks') },
           { id: 'sum', label: 'SUM' },
           { id: 'snapshot', label: 'Snapshot' },
         ]}

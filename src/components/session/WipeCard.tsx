@@ -23,7 +23,7 @@ export function WipeCard({ sessionId, download, onWiped }: { sessionId: string; 
       setBusy(false);
       return setErr(`${t('التحميل فشل، ماتمسحش حاجة:')} ${(e as Error).message}`);
     }
-    if (!window.confirm(t('الملف اتحمّل؟ لو أيوه اضغط موافق عشان تمسح الجلسة نهائيًا (السحبة والجولات والكميات). مفيش رجعة.'))) {
+    if (!window.confirm(t('الملف اتحمّل؟ لو أيوه اضغط موافق عشان تمسح الجلسة نهائيًا (السحبة و Checks والكميات). مفيش رجعة.'))) {
       setBusy(false);
       return;
     }
