@@ -22,6 +22,7 @@ export const SNAPSHOT_FIELDS: FieldSpec[] = [
   { key: 'system_qty', label: 'FP Stock (System Qty)', required: true, synonyms: ['fpstock', 'systemqty', 'sys', 'stock', 'quantity', 'qty'] },
   { key: 'barcode', label: 'Barcode', required: false, synonyms: ['barcode', 'productbarcode'] },
   { key: 'cost', label: 'Cost', required: false, synonyms: ['cost'] },
+  { key: 'internal_category', label: 'Internal Category (الكاتيجوري)', required: false, synonyms: ['internalcategoryname', 'internalcategory', 'productcategory', 'category', 'cat'] },
 ];
 
 export type Mapping = Record<string, string | null>;

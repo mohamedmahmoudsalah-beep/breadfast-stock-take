@@ -6,6 +6,7 @@ import { usePrefs } from '../Prefs';
 import { supabase } from '@/lib/supabase';
 import { distributeByCategory, recountSelection, type ResultRow } from '@/lib/calc';
 import { fetchAll } from '@/lib/results';
+import { CheckPicker } from './CheckPicker';
 
 interface Counter { id: string; name: string }
 interface Cmp { product_id: string; name: string; round_no: number; qty: number }
@@ -16,7 +17,8 @@ export function RoundsTab({
   sessionId, branchId, round, closed, rows, onChanged,
 }: { sessionId: string; branchId: string; round: number; closed: boolean; rows: ResultRow[]; onChanged: () => void }) {
   const { t } = usePrefs();
-  const [pick, setPick] = useState({ increase: true, decrease: true, missingSys: true, notCounted: true });
+  // everything is selected by default; the user opens a group (▾) and un-ticks products — only the un-ticked ids are remembered
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState<RoundStatus | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [counters, setCounters] = useState<Counter[]>([]);
@@ -46,8 +48,7 @@ export function RoundsTab({
       .catch(() => undefined);
   }, [sessionId, round]);
 
-  const candidates = useMemo(() => recountSelection(rows, pick), [rows, pick]);
-  const nOf = (st: ResultRow['status']) => rows.filter((r) => r.status === st).length;
+  const candidates = useMemo(() => recountSelection(rows, { increase: true, decrease: true, missingSys: true, notCounted: true }).filter((c) => !skipped.has(c.product_id)), [rows, skipped]);
 
   // live status of the running round + conflicts (two people saved the same product)
   useEffect(() => {
@@ -115,19 +116,8 @@ export function RoundsTab({
       <div className={`${card} space-y-4`}>
         <h2 className="text-xl font-extrabold">{t('ابعت للجرد التاني')} <span dir="ltr" className="text-brand">(C{round} → C{round + 1})</span></h2>
         {closed ? <ErrorBox>{t('الجلسة مقفولة.')}</ErrorBox> : null}
-        <p className="text-sm text-ink/70">{t('اختار اللي عاوز الجاردين يجرّدوه تاني. هيظهر لهم في قايمة مقسّمة بالكاتيجوري.')}</p>
-        {([
-          ['increase', t('زيادات'), nOf('increase')],
-          ['decrease', t('نواقص'), nOf('decrease')],
-          ['missingSys', t('مجرود وملوش سيستم'), nOf('missing_sys')],
-          ['notCounted', t('لسه ما اتجردش'), nOf('not_counted')],
-        ] as const).map(([k, label, n]) => (
-          <label key={k} className="flex min-h-14 items-center gap-3 rounded-xl bg-mist px-3">
-            <input type="checkbox" className="h-6 w-6 accent-brand" checked={pick[k]} onChange={(e) => setPick({ ...pick, [k]: e.target.checked })} />
-            <span className="flex-1 font-bold">{label}</span>
-            <span dir="ltr" className="rounded-full bg-white px-3 py-0.5 font-extrabold text-brand">{fmt(n, 0)}</span>
-          </label>
-        ))}
+        <p className="text-sm text-ink/70">{t('اختار اللي عاوز الجاردين يجرّدوه تاني. دوس ▾ تشوف الأصناف (الأكبر الأول) وتحدد صنف صنف. هيظهر لهم في قايمة مقسّمة بالكاتيجوري.')}</p>
+        <CheckPicker rows={rows} skipped={skipped} setSkipped={setSkipped} />
         <label className="flex min-h-12 items-center gap-3"><input type="checkbox" className="h-5 w-5 accent-brand" checked={assign} onChange={(e) => setAssign(e.target.checked)} /><span className="font-semibold">{t('خصّص كل كاتيجوري لجارد (اختياري)')}</span></label>
         {assign ? (
           <div className="grid gap-1 sm:grid-cols-2">

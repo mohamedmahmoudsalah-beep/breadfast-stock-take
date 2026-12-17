@@ -5,12 +5,10 @@ import { supabase } from '@/lib/supabase';
 import { usePrefs } from '../Prefs';
 import { Btn, ErrorBox, card, fmt } from '../ui';
 
-interface Hit {
+interface Line {
   product_id: string;
   name: string;
   internal_category: string | null;
-}
-interface Line extends Hit {
   qty: number | null; // system qty in the current pull (null = not in the pull)
   draft: string;
   saved?: boolean;
@@ -31,37 +29,24 @@ export function SystemQtyEditor({ sessionId, closed, hasPull, onEdited }: { sess
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    void supabase.rpc('list_categories').then(({ data }) => setCats(((data ?? []) as { internal_category: string }[]).map((r) => r.internal_category)));
-  }, []);
+    if (!hasPull) return setCats([]);
+    void supabase.rpc('list_categories', { p_session: sessionId }).then(({ data }) => setCats(((data ?? []) as { internal_category: string }[]).map((r) => r.internal_category)));
+  }, [sessionId, hasPull]);
   useEffect(() => setLimit(PAGE), [term, cat]);
 
   const search = useCallback(async () => {
     const q = term.trim();
     if (!hasPull || (q.length < 2 && !cat)) return setLines([]);
-    const safe = q.replace(/[%,()]/g, ' ');
-    let pq = supabase.from('products').select('product_id,name,internal_category').order('name').limit(limit + 1);
-    if (cat) pq = pq.eq('internal_category', cat);
-    if (q.length >= 2) pq = pq.or(`product_id.ilike.%${safe}%,name.ilike.%${safe}%`);
-    const [byText, byCode] = await Promise.all([
-      pq,
-      q.length >= 4 ? supabase.from('product_barcodes').select('products(product_id,name,internal_category)').eq('barcode', q).limit(1) : Promise.resolve({ data: [] }),
-    ]);
-    if (byText.error) return setErr(byText.error.message);
-    const viaCode = ((byCode.data ?? []) as unknown as { products: Hit | null }[]).map((r) => r.products).filter((x): x is Hit => !!x && (!cat || x.internal_category === cat));
-    let hits = [...viaCode, ...((byText.data ?? []) as Hit[])];
-    hits = hits.filter((x, i) => hits.findIndex((y) => y.product_id === x.product_id) === i);
-    setMore(hits.length > limit);
-    hits = hits.slice(0, limit);
-    // current system qty from the latest pull
-    const { data: snap } = await supabase.from('snapshots').select('id').eq('session_id', sessionId).order('version', { ascending: false }).limit(1);
-    const snapId = (snap?.[0] as { id: string } | undefined)?.id;
-    const qtys = new Map<string, number>();
-    if (snapId && hits.length) {
-      const { data } = await supabase.from('snapshot_items').select('product_id,system_qty').eq('snapshot_id', snapId).in('product_id', hits.map((h) => h.product_id));
-      for (const r of (data ?? []) as { product_id: string; system_qty: number }[]) qtys.set(r.product_id, Number(r.system_qty));
-    }
+    // the category is the one from the system pull; the DB search also matches code / name / barcode
+    const { data, error } = await supabase.rpc('search_stock', { p_session: sessionId, p_term: q.length >= 2 ? q : '', p_cat: cat, p_limit: limit + 1 });
+    if (error) return setErr(error.message);
+    const all = (data ?? []) as { product_id: string; name: string; internal_category: string | null; system_qty: number | null }[];
+    setMore(all.length > limit);
     setErr(null);
-    setLines(hits.map((h) => ({ ...h, qty: qtys.get(h.product_id) ?? null, draft: qtys.has(h.product_id) ? String(qtys.get(h.product_id)) : '' })));
+    setLines(all.slice(0, limit).map((h) => {
+      const qty = h.system_qty === null ? null : Number(h.system_qty);
+      return { product_id: h.product_id, name: h.name, internal_category: h.internal_category, qty, draft: qty === null ? '' : String(qty) };
+    }));
   }, [term, cat, limit, sessionId, hasPull]);
 
   useEffect(() => {

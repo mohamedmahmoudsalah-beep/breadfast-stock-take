@@ -16,6 +16,7 @@ import { catalogSize, lookupLocal, syncCatalog } from '@/lib/catalog';
 import { fetchCatalogPage } from '@/lib/catalogRemote';
 import { feedbackFail, feedbackOk } from '@/lib/feedback';
 import type { Branch } from '@/lib/types';
+import { dateLabel } from '@/lib/export';
 
 export default function CountPage() {
   return (
@@ -32,7 +33,14 @@ interface SessionInfo {
   branch_id: string;
   current_round: number;
   status: string;
+  session_date?: string;
+  day_no?: number;
+  branch_name?: string;
 }
+/** an open session as listed on the setup screen: "Alexandria FP #3 · 17 12 2026 Day 1" is one entry, "… Day 2" another */
+interface OpenSession { id: string; branch_id: string; branch_name: string; session_date: string; day_no: number; current_round: number }
+type SessionRow = Omit<SessionInfo, 'branch_name'> & { branches: { name: string } | null };
+const toInfo = (r: SessionRow): SessionInfo => ({ id: r.id, branch_id: r.branch_id, current_round: r.current_round, status: r.status, session_date: r.session_date, day_no: r.day_no, branch_name: r.branches?.name });
 interface Found {
   product_id: string;
   name: string;
@@ -62,6 +70,8 @@ function CountScreen() {
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [openSessions, setOpenSessions] = useState<OpenSession[]>([]);
   const [stand, setStand] = useState('');
   const [editingSetup, setEditingSetup] = useState(false);
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -71,8 +81,32 @@ function CountScreen() {
 
   useEffect(() => {
     setBranchId(ls.get('bf_branch'));
+    setSessionId(ls.get('bf_session'));
     setStand(ls.get('bf_stand') ?? '');
   }, []);
+
+  // the open sessions this login can count in (cached for offline)
+  useEffect(() => {
+    if (!db) return;
+    (async () => {
+      const cached = await getMeta<OpenSession[]>(db, 'open_sessions');
+      if (cached) setOpenSessions(cached);
+      if (!navigator.onLine) return;
+      const { data, error } = await supabase
+        .from('sessions')
+        .select('id,branch_id,current_round,session_date,day_no,branches(name)')
+        .eq('status', 'open')
+        .order('session_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error || !data) return;
+      const list = (data as unknown as (Omit<OpenSession, 'branch_name'> & { branches: { name: string } | null })[]).map((r) => ({
+        id: r.id, branch_id: r.branch_id, branch_name: r.branches?.name ?? '', session_date: r.session_date, day_no: r.day_no, current_round: r.current_round,
+      }));
+      setOpenSessions(list);
+      await setMeta(db, 'open_sessions', list);
+    })();
+  }, [db, editingSetup, online]);
 
   // branches (cached for offline)
   useEffect(() => {
@@ -114,30 +148,27 @@ function CountScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db, online]);
 
-  // open session for the branch (cached for offline), refreshed while online
+  // the chosen session (cached for offline), refreshed while online. An old device that only knows its branch gets the newest open one.
   const loadSession = useCallback(async () => {
-    if (!db || !branchId) return;
-    const key = `session:${branchId}`;
+    if (!db || (!branchId && !sessionId)) return;
+    const key = sessionId ? `session:id:${sessionId}` : `session:${branchId}`;
     if (navigator.onLine) {
-      const { data, error } = await supabase
-        .from('sessions')
-        .select('id,branch_id,current_round,status')
-        .eq('branch_id', branchId)
-        .eq('status', 'open')
-        .order('created_at', { ascending: false })
-        .limit(1);
+      let q = supabase.from('sessions').select('id,branch_id,current_round,status,session_date,day_no,branches(name)');
+      q = sessionId ? q.eq('id', sessionId) : q.eq('branch_id', branchId as string).eq('status', 'open').order('created_at', { ascending: false }).limit(1);
+      const { data, error } = await q;
       if (!error) {
-        const s = (data?.[0] ?? null) as SessionInfo | null;
+        const row = (data?.[0] ?? null) as unknown as SessionRow | null;
+        const s = row && row.status === 'open' ? toInfo(row) : null;
         await setMeta(db, key, s);
         setSession(s);
-        setSessionMsg(s ? null : t('مفيش جلسة جرد مفتوحة للفرع ده. كلّم المحاسب.'));
+        setSessionMsg(s ? null : sessionId ? t('الجلسة دي اتقفلت أو اتمسحت. اختار جلسة تانية.') : t('مفيش جلسة جرد مفتوحة للفرع ده. كلّم المحاسب.'));
         return;
       }
     }
     const cached = (await getMeta<SessionInfo | null>(db, key)) ?? null;
     setSession(cached);
     setSessionMsg(cached ? null : t('مفيش جلسة محفوظة على الجهاز. اتصل بالنت مرة.'));
-  }, [db, branchId, t]);
+  }, [db, branchId, sessionId, t]);
 
   useEffect(() => {
     void loadSession();
@@ -167,23 +198,27 @@ function CountScreen() {
     })();
   }, [db, session, round]);
 
-  const branchName = branches.find((b) => b.id === branchId)?.name ?? '';
-  const needSetup = !branchId || !stand || editingSetup;
+  const branchName = session?.branch_name ?? branches.find((b) => b.id === (session?.branch_id ?? branchId))?.name ?? '';
+  const dayText = session?.session_date && session.day_no ? dateLabel(session.session_date, session.day_no) : '';
+  const needSetup = (!branchId && !sessionId) || !stand || editingSetup;
 
   if (!db) return <p className="p-8 text-center text-lg font-bold">{t('جاري التحميل…')}</p>;
 
   if (needSetup) {
-    const mine = profile?.role === 'admin' ? branches : branches.filter((b) => profile?.branches.includes(b.id));
+    const allowed = profile?.role === 'admin' ? openSessions : openSessions.filter((x) => profile?.branches.includes(x.branch_id));
     return (
       <Setup
-        branches={mine}
-        branchId={branchId}
+        sessions={allowed}
+        sessionId={sessionId}
         stand={stand}
-        onDone={(b, s) => {
-          ls.set('bf_branch', b);
-          ls.set('bf_stand', s);
-          setBranchId(b);
-          setStand(s);
+        onDone={(x, st) => {
+          ls.set('bf_session', x.id);
+          ls.set('bf_branch', x.branch_id);
+          ls.set('bf_stand', st);
+          setSessionId(x.id);
+          setBranchId(x.branch_id);
+          setSession(null);
+          setStand(st);
           setEditingSetup(false);
         }}
       />
@@ -206,17 +241,19 @@ function CountScreen() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xl font-extrabold">{branchName}</p>
+          {dayText ? <p dir="ltr" className="text-start text-sm font-bold text-brand">{dayText}</p> : null}
           <p className="text-sm text-ink/70">
             {t('استاند')} <span dir="ltr" className="font-bold">{stand}</span> · {t('Check')} <span dir="ltr" className="font-bold">{round}</span>
           </p>
         </div>
-        <Btn variant="soft" onClick={() => setEditingSetup(true)}>{t('تغيير الفرع / الاستاند')}</Btn>
+        <Btn variant="soft" onClick={() => setEditingSetup(true)}>{t('تغيير الفرع / اليوم / الاستاند')}</Btn>
       </div>
 
       {!session ? (
         <div className={`${card} space-y-3 text-center`}>
           <p className="text-lg font-bold">{sessionMsg ?? t('جاري التحميل…')}</p>
           <Btn onClick={() => void loadSession()}>{t('حاول تاني')}</Btn>
+          {sessionId ? <Btn variant="soft" onClick={() => setEditingSetup(true)}>{t('اختار جلسة تانية')}</Btn> : null}
         </div>
       ) : session.current_round > 1 && !staff ? (
         <div className={`${card} space-y-3`}>
@@ -245,26 +282,29 @@ function CountScreen() {
   );
 }
 
-function Setup({ branches, branchId, stand, onDone }: { branches: Branch[]; branchId: string | null; stand: string; onDone: (b: string, s: string) => void }) {
+function Setup({ sessions, sessionId, stand, onDone }: { sessions: OpenSession[]; sessionId: string | null; stand: string; onDone: (s: OpenSession, stand: string) => void }) {
   const { t } = usePrefs();
-  const [b, setB] = useState<string | null>(branchId ?? (branches.length === 1 ? branches[0].id : null));
+  const [pickId, setPickId] = useState<string | null>(sessionId ?? (sessions.length === 1 ? sessions[0].id : null));
   const [s, setS] = useState(stand);
+  const picked = sessions.find((x) => x.id === pickId) ?? null;
   return (
     <div className={`${card} space-y-5`}>
       <h1 className="text-2xl font-extrabold">{t('ابدأ الجرد')}</h1>
       <div className="space-y-2">
-        <p className="text-sm font-bold text-ink/70">{t('اختار الفرع')}</p>
-        {branches.length === 0 ? (
-          <p className="rounded-xl bg-mist p-4 font-semibold">{t('مفيش فروع مضافة لحسابك. كلّم الأدمن.')}</p>
+        <p className="text-sm font-bold text-ink/70">{t('اختار الفرع واليوم')}</p>
+        {sessions.length === 0 ? (
+          <p className="rounded-xl bg-mist p-4 font-semibold">{t('مفيش جلسات جرد مفتوحة ليك. كلّم المحاسب.')}</p>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {branches.map((x) => (
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {sessions.map((x) => (
               <button
                 key={x.id}
-                onClick={() => setB(x.id)}
-                className={`min-h-14 rounded-xl px-4 text-start text-lg font-bold ${b === x.id ? 'bg-brand text-white' : 'bg-mist'}`}
+                onClick={() => setPickId(x.id)}
+                className={`flex min-h-16 flex-col items-center justify-center rounded-xl px-4 py-2 text-center ${pickId === x.id ? 'bg-brand text-white' : 'bg-mist'}`}
               >
-                {x.name}
+                <span className="text-lg font-extrabold">{x.branch_name}</span>
+                <span dir="ltr" className={`text-sm font-bold ${pickId === x.id ? 'text-white/90' : 'text-brand'}`}>{dateLabel(x.session_date, x.day_no)}</span>
+                {x.current_round > 1 ? <span dir="ltr" className="text-xs opacity-80">Check {x.current_round}</span> : null}
               </button>
             ))}
           </div>
@@ -280,7 +320,7 @@ function Setup({ branches, branchId, stand, onDone }: { branches: Branch[]; bran
           className="h-16 w-full rounded-xl border border-black/10 px-4 text-start text-2xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
         />
       </div>
-      <Btn className="h-16 w-full text-xl" disabled={!b || !s.trim()} onClick={() => b && onDone(b, s.trim())}>
+      <Btn className="h-16 w-full text-xl" disabled={!picked || !s.trim()} onClick={() => picked && onDone(picked, s.trim())}>
         {t('ابدأ')}
       </Btn>
     </div>

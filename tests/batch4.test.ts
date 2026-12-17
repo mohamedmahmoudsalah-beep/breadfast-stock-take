@@ -55,3 +55,24 @@ describe('unknown barcodes review list', () => {
     expect(b.rounds).toEqual([1, 2]);
   });
 });
+
+import { rowAmount, rowQty, sortRows } from '@/components/session/CheckPicker';
+import type { ResultRow } from '@/lib/calc';
+const mk = (id: string, status: ResultRow['status'], sys: number, cnt: number, cost: number): ResultRow => ({
+  product_id: id, name: id, internal_category: 'C', barcode: null, system_qty: sys, counted_qty: cnt, variance: cnt - sys, cost, status, last_round: 1,
+});
+describe('Checks picker ordering', () => {
+  it('values: variance for gains/losses, system qty for not counted, counted qty for missing in system', () => {
+    expect(rowQty(mk('a', 'increase', 5, 8, 2))).toBe(3);
+    expect(rowAmount(mk('a', 'increase', 5, 8, 2))).toBe(6);
+    expect(rowAmount(mk('b', 'not_counted', 4, 0, 10))).toBe(40);
+    expect(rowAmount(mk('c', 'missing_sys', 0, 3, 5))).toBe(15);
+  });
+  it('largest value first, then quantity; shortages sort by their size', () => {
+    const rows = [mk('small', 'decrease', 10, 9, 1), mk('big', 'decrease', 10, 4, 5), mk('mid', 'decrease', 10, 7, 4)];
+    expect(sortRows(rows, 'value').map((r) => r.product_id)).toEqual(['big', 'mid', 'small']);
+    const q = [mk('x', 'increase', 0, 2, 100), mk('y', 'increase', 0, 9, 1)];
+    expect(sortRows(q, 'value')[0].product_id).toBe('x');
+    expect(sortRows(q, 'qty')[0].product_id).toBe('y');
+  });
+});

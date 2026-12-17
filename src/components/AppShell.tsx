@@ -76,7 +76,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
   return (
     <div className="min-h-screen bg-mist text-ink">
       <header className="sticky top-0 z-10 bg-brand pt-[env(safe-area-inset-top)] text-white shadow-sm">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2">
+        <div className="mx-auto flex max-w-[1800px] items-center gap-2 px-3 py-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="h-9 w-9 rounded-xl" />
           <div className="min-w-0 flex-1 leading-tight">
@@ -94,7 +94,7 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
             {t(ar.signOut)}
           </button>
         </div>
-        <nav className="mx-auto flex max-w-5xl flex-wrap gap-1 px-2 pb-1.5">
+        <nav className="mx-auto flex max-w-[1800px] flex-wrap gap-1 px-2 pb-1.5">
           {links.map((l) => {
             const active = l.href === '/' ? path === '/' : path.startsWith(l.href.replace(/\/$/, ''));
             return (
@@ -108,9 +108,9 @@ export function AppShell({ children, roles }: { children: React.ReactNode; roles
             );
           })}
         </nav>
-        <div className="mx-auto max-w-5xl px-4 pb-2"><SyncBadge compact /></div>
+        <div className="mx-auto max-w-[1800px] px-4 pb-2"><SyncBadge compact /></div>
       </header>
-      <main className="mx-auto max-w-5xl px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-4 sm:py-6">
+      <main className="mx-auto w-full max-w-[1800px] px-2.5 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-5 sm:py-6 lg:px-8">
         {allowed ? children : <p className="rounded-2xl bg-white p-6 text-center text-lg font-bold">{t('مش مسموحلك تفتح الصفحة دي.')}</p>}
       </main>
     </div>

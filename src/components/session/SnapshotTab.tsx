@@ -55,9 +55,10 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
   const missing = table ? missingRequired(mapping, SNAPSHOT_FIELDS) : [];
 
   function prepared() {
-    if (!table) return { items: [] as { product_id: string; system_qty: number }[], costs: [] as { product_id: string; cost: number }[], skipped: 0, merged: 0 };
+    if (!table) return { items: [] as { product_id: string; system_qty: number; internal_category?: string }[], costs: [] as { product_id: string; cost: number }[], skipped: 0, merged: 0 };
     const sum = new Map<string, number>();
     const costMap = new Map<string, number>();
+    const catMap = new Map<string, string>();
     let skipped = 0, merged = 0;
     for (const r of table.rows) {
       const pid = normalizeProductId(r[mapping.product_id ?? '']);
@@ -65,13 +66,17 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
       if (!pid || !Number.isFinite(q)) { skipped++; continue; }
       if (sum.has(pid)) merged++;
       sum.set(pid, (sum.get(pid) ?? 0) + q);
+      if (mapping.internal_category) {
+        const cat = String(r[mapping.internal_category] ?? '').trim();
+        if (cat) catMap.set(pid, cat); // the pull's category is the accurate one
+      }
       if (mapping.cost) {
         const c = Number(r[mapping.cost]);
         if (Number.isFinite(c)) costMap.set(pid, c);
       }
     }
     return {
-      items: [...sum.entries()].map(([product_id, system_qty]) => ({ product_id, system_qty })),
+      items: [...sum.entries()].map(([product_id, system_qty]) => (catMap.has(product_id) ? { product_id, system_qty, internal_category: catMap.get(product_id) } : { product_id, system_qty })),
       costs: [...costMap.entries()].map(([product_id, cost]) => ({ product_id, cost })),
       skipped, merged,
     };

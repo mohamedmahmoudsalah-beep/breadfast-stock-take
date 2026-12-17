@@ -13,15 +13,15 @@ export function Btn({
   ...p
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'soft' | 'danger' | 'ghost' }) {
   const styles = {
-    primary: 'bg-brand text-white',
-    soft: 'bg-mist text-ink',
-    danger: 'bg-red-600 text-white',
-    ghost: 'bg-brand-50 text-brand',
+    primary: 'bg-brand text-white shadow-[0_8px_18px_-10px_rgba(170,0,130,0.9)] hover:bg-brand-600',
+    soft: 'bg-mist text-ink ring-1 ring-black/5 hover:bg-black/[0.06]',
+    danger: 'bg-red-600 text-white shadow-[0_8px_18px_-10px_rgba(220,38,38,0.9)] hover:bg-red-700',
+    ghost: 'bg-brand-50 text-brand ring-1 ring-brand/10 hover:bg-brand-100',
   }[variant];
   return (
     <button
       {...p}
-      className={`h-12 min-w-12 rounded-xl px-4 text-base font-bold transition active:scale-[0.99] disabled:opacity-50 focus-visible:outline focus-visible:outline-4 focus-visible:outline-brand/40 ${styles} ${className}`}
+      className={`inline-flex h-12 min-w-12 items-center justify-center gap-2 rounded-2xl px-5 text-center text-base font-bold leading-tight transition duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none focus-visible:outline focus-visible:outline-4 focus-visible:outline-brand/40 ${styles} ${className}`}
     />
   );
 }

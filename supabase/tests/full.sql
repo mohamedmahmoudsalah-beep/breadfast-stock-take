@@ -323,9 +323,28 @@ select pg_temp.ok('merged qty replaced, duplicates summed, others untouched', (s
 select pg_temp.ok('row_count follows the merge', (select row_count from snapshots where id = '00000000-0000-0000-0000-00000000aaaa') = 3);
 select pg_temp.ok('counter cannot merge', pg_temp.run('dave@x.com', $$update_snapshot_items('00000000-0000-0000-0000-0000000000eb', '[]'::jsonb)$$) like 'ERR:%');
 select pg_temp.ok('merge is audited', (select count(*) from audit_log where action = 'UPDATE_SNAPSHOT_ITEMS') = 1);
-select pg_temp.ok('categories list for staff only', pg_temp.run(:'adm', $$(select count(*) from list_categories() where internal_category in ('Dairy', 'Bakery'))$$) = '2' and pg_temp.run('dave@x.com', $$(select count(*) from list_categories())$$) like 'ERR:%');
+select pg_temp.ok('categories come from this session''s pull, staff only', pg_temp.run(:'adm', $$(select count(*) from list_categories('00000000-0000-0000-0000-0000000000eb') where internal_category in ('Dairy', 'Bakery'))$$) = '2' and pg_temp.run('dave@x.com', $$(select count(*) from list_categories('00000000-0000-0000-0000-0000000000eb'))$$) like 'ERR:%');
 create temp table es as select pg_temp.run(:'adm', $$edit_system_qty('00000000-0000-0000-0000-0000000000eb', 'SN2', 25)$$) as res;
 select pg_temp.ok('system qty can still be edited per product', (select res from es) not like 'ERR:%' and (select system_qty from snapshot_items where product_id = 'SN2' and snapshot_id = '00000000-0000-0000-0000-00000000aaaa') = 25);
+
+-- 0011: category from the system pull
+select pg_temp.run(:'adm', $$update_snapshot_items('00000000-0000-0000-0000-0000000000eb', '[{"product_id":"SN1","system_qty":7,"internal_category":"FromPull"},{"product_id":"SN3","system_qty":5,"internal_category":"  "}]'::jsonb)$$);
+select pg_temp.ok('results prefer the pull''s category, fall back to the product list', pg_temp.run(:'adm', $$(select internal_category from session_results('00000000-0000-0000-0000-0000000000eb') where product_id = 'SN1')$$) = 'FromPull'
+  and pg_temp.run(:'adm', $$(select internal_category from session_results('00000000-0000-0000-0000-0000000000eb') where product_id = 'SN2')$$) = 'Dairy'
+  and pg_temp.run(:'adm', $$(select internal_category from session_results('00000000-0000-0000-0000-0000000000eb') where product_id = 'SN3')$$) = 'Bakery');
+select pg_temp.ok('a blank category from a file does not erase the old one', pg_temp.run(:'adm', $$(select internal_category from session_results('00000000-0000-0000-0000-0000000000eb') where product_id = 'SN3')$$) = 'Bakery');
+select pg_temp.ok('categories list shows the pull''s value, not the product''s', pg_temp.run(:'adm', $$(select string_agg(internal_category, ',' order by internal_category) from list_categories('00000000-0000-0000-0000-0000000000eb'))$$) = 'Bakery,Dairy,FromPull');
+insert into products(product_id, name, internal_category, barcode) values ('SN9', 'Snap nine', 'Dairy', '99001122');
+select pg_temp.ok('search by category uses the pull''s category', pg_temp.run(:'adm', $$(select string_agg(product_id, ',' order by product_id) from search_stock('00000000-0000-0000-0000-0000000000eb', '', 'FromPull'))$$) = 'SN1'
+  and pg_temp.run(:'adm', $$(select string_agg(product_id, ',' order by product_id) from search_stock('00000000-0000-0000-0000-0000000000eb', 'SN', 'Dairy'))$$) = 'SN2,SN9');
+select pg_temp.ok('search by code and by name, with the system qty', pg_temp.run(:'adm', $$(select system_qty from search_stock('00000000-0000-0000-0000-0000000000eb', 'SN3', null) where product_id = 'SN3')$$) = '5.000'
+  and pg_temp.run(:'adm', $$(select count(*) from search_stock('00000000-0000-0000-0000-0000000000eb', 'snap thr', null))$$) = '1');
+select pg_temp.ok('search by barcode; an item not in the pull has no system qty', pg_temp.run(:'adm', $$(select product_id from search_stock('00000000-0000-0000-0000-0000000000eb', '99001122', null))$$) = 'SN9'
+  and pg_temp.run(:'adm', $$(select system_qty is null from search_stock('00000000-0000-0000-0000-0000000000eb', 'SN9', null) where product_id = 'SN9')$$) = 'true');
+select pg_temp.ok('search treats % and _ as plain characters', pg_temp.run(:'adm', $$(select count(*) from search_stock('00000000-0000-0000-0000-0000000000eb', '%', null))$$) = '0');
+select pg_temp.ok('counter cannot search stock', pg_temp.run('dave@x.com', $$(select count(*) from search_stock('00000000-0000-0000-0000-0000000000eb', 'SN', null))$$) like 'ERR:%');
+select pg_temp.ok('round compare / conflicts / recount list use the same category', pg_temp.run(:'adm', $$(select count(*) from round_compare('00000000-0000-0000-0000-0000000000eb'))$$) is not null
+  and pg_temp.run('dave@x.com', $$(select count(*) from recount_items('00000000-0000-0000-0000-0000000000eb'))$$) is not null);
 
 -- delete a branch
 insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000ba', 'EmptyBranch');

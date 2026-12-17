@@ -46,6 +46,7 @@ function Recount() {
   const personId = person?.id ?? null;
   const who = personId ? { p_person: personId } : {}; // omitted for logins without people (works before migration 0009 too)
   const [branchId, setBranchId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [session, setSession] = useState<Sess | null | undefined>(undefined);
   const [items, setItems] = useState<RecountItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -63,6 +64,7 @@ function Recount() {
   useEffect(() => {
     const stored = lsGet('bf_branch');
     setBranchId(stored ?? (profile?.branches.length === 1 ? profile.branches[0] : null));
+    setSessionId(lsGet('bf_session')); // the exact day chosen on the count screen
   }, [profile]);
 
   const localDone = useCallback(
@@ -75,15 +77,16 @@ function Recount() {
 
   // works offline: session + list come from the device cache; locks/progress only refresh when online
   const poll = useCallback(async () => {
-    if (!branchId || !db) return;
-    const skey = `session:${branchId}`;
+    if ((!branchId && !sessionId) || !db) return;
+    const skey = sessionId ? `session:id:${sessionId}` : `session:${branchId}`;
     let s: Sess | null | undefined;
     if (navigator.onLine) {
-      const { data, error } = await supabase
-        .from('sessions').select('id,current_round,status').eq('branch_id', branchId).eq('status', 'open')
-        .order('created_at', { ascending: false }).limit(1);
+      let sq = supabase.from('sessions').select('id,current_round,status');
+      sq = sessionId ? sq.eq('id', sessionId) : sq.eq('branch_id', branchId as string).eq('status', 'open').order('created_at', { ascending: false }).limit(1);
+      const { data, error } = await sq;
       if (!error) {
-        s = (data?.[0] ?? null) as Sess | null;
+        const row = (data?.[0] ?? null) as Sess | null;
+        s = row && row.status === 'open' ? row : null;
         const cached = (await getMeta<Record<string, unknown> | null>(db, skey)) ?? null;
         await setMeta(db, skey, s ? { ...(cached ?? {}), ...s, branch_id: branchId } : null);
       }
@@ -121,7 +124,7 @@ function Recount() {
     setLocked(state.locked);
     sinceRef.current = new Date(new Date(state.now).getTime() - 5000).toISOString();
     setMsg(null);
-  }, [branchId, db, localDone, t, personId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [branchId, sessionId, db, localDone, t, personId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     void poll();
