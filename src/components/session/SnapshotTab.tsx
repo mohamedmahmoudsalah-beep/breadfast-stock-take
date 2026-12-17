@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { openWorkbook, type Workbook } from '@/lib/excel';
 import { SNAPSHOT_FIELDS, autoMap, missingRequired, type Mapping, type ParsedTable } from '@/lib/mapping';
 import { normalizeProductId } from '@/lib/barcode';
+import { SystemQtyEditor } from './SystemQtyEditor';
 
 interface SnapRow { id: string; version: number; uploaded_at: string; row_count: number | null; source_filename: string | null }
 
@@ -18,6 +19,7 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
   const [table, setTable] = useState<ParsedTable | null>(null);
   const [mapping, setMapping] = useState<Mapping>({});
   const [updateCosts, setUpdateCosts] = useState(true);
+  const [mode, setMode] = useState<'replace' | 'merge'>('replace');
   const [busy, setBusy] = useState(false);
   const [pct, setPct] = useState(0);
   const [err, setErr] = useState<string | null>(null);
@@ -82,6 +84,30 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
     setBusy(true); setErr(null); setDone(null); setPct(0);
     let snapId: string | null = null;
     try {
+      if (mode === 'merge') {
+        // edit the CURRENT pull in place: only the products in this file change
+        const CHM = 1000;
+        let updated = 0, added = 0;
+        for (let i = 0; i < items.length; i += CHM) {
+          const { data, error } = await supabase.rpc('update_snapshot_items', { p_session: sessionId, p_items: items.slice(i, i + CHM) });
+          if (error) throw error;
+          const r = data as { updated: number; added: number };
+          updated += r.updated; added += r.added;
+          setPct(Math.round(((i + CHM) / items.length) * 90));
+        }
+        if (updateCosts && costs.length) {
+          for (let i = 0; i < costs.length; i += CHM) {
+            const { error } = await supabase.rpc('upsert_costs', { p_items: costs.slice(i, i + CHM) });
+            if (error) throw error;
+          }
+        }
+        setPct(100);
+        setDone(`${t('اتعدّل')} ${fmt(updated, 0)} ${t('صنف واتضاف')} ${fmt(added, 0)}. ${t('باقي السحبة زي ما هي.')}`);
+        setTable(null); setWb(null);
+        await loadHistory();
+        onUploaded();
+        return;
+      }
       const { data: last } = await supabase.from('snapshots').select('version').eq('session_id', sessionId).order('version', { ascending: false }).limit(1);
       const version = ((last?.[0] as { version: number } | undefined)?.version ?? 0) + 1;
       const { data: snap, error: e1 } = await supabase.from('snapshots').insert({ session_id: sessionId, version, source_filename: fileName, row_count: items.length }).select('id').single();
@@ -119,6 +145,16 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
       <div className={`${card} space-y-4`}>
         <h2 className="text-xl font-extrabold">{t('رفع Snapshot المخزون (FP Stock Snapshot)')}</h2>
         <p className="text-sm text-ink/70">{t('ينفع ترفع أو تعيد الرفع في أي وقت. آخر نسخة هي اللي بتتحسب بيها النتايج.')}</p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button onClick={() => setMode('replace')} className={`rounded-xl p-3 text-start ${mode === 'replace' ? 'bg-brand text-white' : 'bg-mist'}`}>
+            <span className="block font-extrabold">{t('استبدال السحبة كلها')}</span>
+            <span className="block text-xs opacity-80">{t('نسخة جديدة بدل القديمة.')}</span>
+          </button>
+          <button disabled={history.length === 0} onClick={() => setMode('merge')} className={`rounded-xl p-3 text-start disabled:opacity-50 ${mode === 'merge' ? 'bg-brand text-white' : 'bg-mist'}`}>
+            <span className="block font-extrabold">{t('تعديل السحبة بملف')}</span>
+            <span className="block text-xs opacity-80">{t('بيحدّث أو يضيف الأصناف اللي في الملف بس، والباقي زي ما هو.')}</span>
+          </button>
+        </div>
         {closed ? <ErrorBox>{t('الجلسة مقفولة.')}</ErrorBox> : null}
         <input type="file" accept=".xlsx,.xls,.csv" disabled={busy || closed} onChange={(e) => void onFile(e.target.files?.[0])} className="block w-full rounded-xl border border-black/10 p-3 text-base file:me-3 file:rounded-lg file:border-0 file:bg-brand file:px-4 file:py-2 file:font-bold file:text-white" />
 
@@ -169,13 +205,15 @@ export function SnapshotTab({ sessionId, closed, onUploaded }: { sessionId: stri
             ) : null}
             {busy ? <ProgressBar pct={pct} /> : null}
             <Btn className="h-14 w-full text-lg" disabled={busy || closed || missing.length > 0} onClick={() => void upload()}>
-              {busy ? '…' : t('تأكيد ورفع')}
+              {busy ? '…' : mode === 'merge' ? t('تأكيد وتعديل السحبة') : t('تأكيد ورفع')}
             </Btn>
           </div>
         ) : null}
         <ErrorBox>{err}</ErrorBox>
         {done ? <p className="rounded-xl bg-emerald-50 px-4 py-3 font-bold text-emerald-700">{done}</p> : null}
       </div>
+
+      <SystemQtyEditor sessionId={sessionId} closed={closed} hasPull={history.length > 0} onEdited={onUploaded} />
 
       {history.length ? (
         <div className={card}>

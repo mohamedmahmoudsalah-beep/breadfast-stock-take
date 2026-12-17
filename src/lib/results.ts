@@ -58,5 +58,5 @@ export const fetchRawCounts = (sessionId: string) =>
 
 export const fetchUnknown = (sessionId: string) =>
   fetchAll<UnknownRow>((a, b) =>
-    supabase.from('unknown_barcodes').select('barcode,qty,counter_name,stand_number,round_no,created_at').eq('session_id', sessionId).order('created_at').range(a, b),
+    supabase.from('unknown_barcodes').select('barcode,qty,counter_name,stand_number,round_no,created_at').eq('session_id', sessionId).eq('status', 'open').order('created_at').range(a, b), // linked ones are already in the product's count
   );

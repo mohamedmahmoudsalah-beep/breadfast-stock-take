@@ -16,6 +16,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchRawCounts, fetchResults, fetchUnknown } from '@/lib/results';
 import { buildExportSheets, dateLabel, type ExportInput } from '@/lib/export';
 import { AllDataTab } from '@/components/session/AllDataTab';
+import { UnknownTab } from '@/components/session/UnknownTab';
 import { DownloadBar } from '@/components/session/DownloadBar';
 import { NoBarcodeCard } from '@/components/session/NoBarcodeCard';
 import { WipeCard } from '@/components/session/WipeCard';
@@ -33,7 +34,7 @@ export default function SessionPage() {
   );
 }
 
-type Tab = 'dash' | 'results' | 'alldata' | 'rounds' | 'sum' | 'snapshot';
+type Tab = 'dash' | 'results' | 'unknown' | 'alldata' | 'rounds' | 'sum' | 'snapshot';
 interface Sess { id: string; branch_id: string; session_date: string; day_no: number; status: 'open' | 'closed'; current_round: number; branches: { name: string } | null }
 
 function SessionView() {
@@ -47,6 +48,18 @@ function SessionView() {
   const [err, setErr] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [allData, setAllData] = useState<ExportInput | null>(null);
+  const [unknownCount, setUnknownCount] = useState(0);
+
+  const refreshUnknown = useCallback(async () => {
+    if (!id) return;
+    const { data } = await supabase.from('unknown_barcodes').select('barcode').eq('session_id', id).eq('status', 'open').limit(2000);
+    setUnknownCount(new Set((data ?? []).map((r: { barcode: string }) => r.barcode)).size);
+  }, [id]);
+  useEffect(() => {
+    void refreshUnknown();
+    const poll = setInterval(() => void refreshUnknown(), 30_000);
+    return () => clearInterval(poll);
+  }, [refreshUnknown]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -119,6 +132,7 @@ function SessionView() {
         tabs={[
           { id: 'dash', label: t('لوحة المتابعة') },
           { id: 'results', label: t('النتايج'), badge: notCounted || undefined },
+          { id: 'unknown', label: t('منتجات اسكانت بس ملهاش داتا'), badge: unknownCount || undefined },
           { id: 'alldata', label: 'ALL DATA' },
           { id: 'rounds', label: t('Checks') },
           { id: 'sum', label: 'SUM' },
@@ -127,6 +141,7 @@ function SessionView() {
       />
       {tab === 'dash' ? <><DashboardTab sessionId={sess.id} rows={rows} /><PerformanceCard sessionId={sess.id} /></> : null}
       {tab === 'results' ? <div className="space-y-3"><DownloadBar input={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} only={['increase', 'decrease', 'missing_phy', 'missing_sys']} /><ResultsTab rows={rows} /></div> : null}
+      {tab === 'unknown' ? <UnknownTab sessionId={sess.id} closed={closed} onChanged={() => { void load(); void refreshUnknown(); }} /> : null}
       {tab === 'alldata' ? <AllDataTab data={allData} load={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} sessionId={sess.id} onEdited={() => { void load(); void loadInput().then(setAllData); }} /> : null}
       {tab === 'rounds' ? <RoundsTab sessionId={sess.id} branchId={sess.branch_id} round={sess.current_round} closed={closed} rows={rows} onChanged={() => void load()} /> : null}
       {tab === 'sum' ? <SumTab rows={rows} /> : null}

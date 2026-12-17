@@ -83,6 +83,24 @@ function Branches() {
     }
   }
 
+  async function remove(b: Branch) {
+    setError(null);
+    setNote(null);
+    if (!window.confirm(`امسح فرع "${b.name}" نهائيًا؟`)) return;
+    let res = await supabase.rpc('delete_branch', { p_id: b.id });
+    if (res.error?.message.includes('branch has sessions')) {
+      const n = res.error.message.match(/sessions: (\d+)/)?.[1] ?? '?';
+      if (!window.confirm(`الفرع ده عليه ${n} جلسة. المسح هيمسح الجلسات دي وكل جردها (الكميات والباركودات والسحبات) نهائيًا ومفيش رجعة. تكمل؟`)) return;
+      res = await supabase.rpc('delete_branch', { p_id: b.id, p_force: true });
+    }
+    if (res.error) {
+      const m = res.error.message;
+      return setError(m.includes('super admin') ? 'مسح فرع عليه جلسات للسوبر أدمن بس. تقدر تخليه "موقوف" بدل المسح.' : m);
+    }
+    setNote(`اتمسح فرع ${b.name}.`);
+    await load();
+  }
+
   async function toggle(b: Branch) {
     const { error: e } = await supabase.from('branches').update({ active: !b.active }).eq('id', b.id);
     if (e) setError(e.message);
@@ -160,6 +178,7 @@ function Branches() {
                     >
                       {b.active ? 'شغّال' : 'موقوف'}
                     </button>
+                    <button onClick={() => void remove(b)} aria-label="delete" className="h-12 rounded-xl bg-red-50 px-3 font-bold text-red-700">🗑</button>
                   </>
                 )}
               </li>

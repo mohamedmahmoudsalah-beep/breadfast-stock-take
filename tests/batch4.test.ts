@@ -37,3 +37,21 @@ describe('people + PIN', () => {
     expect(validPin('12a4')).toBe(false);
   });
 });
+
+import { groupUnknown } from '@/components/session/UnknownTab';
+describe('unknown barcodes review list', () => {
+  it('groups rows per barcode: total, who, stands, rounds', () => {
+    const g = groupUnknown([
+      { barcode: '777', qty: 2, counter_name: 'Ali', stand_number: '1', round_no: 1, created_at: '2026-12-17T10:00:00Z' },
+      { barcode: '777', qty: 3, counter_name: 'Sara', stand_number: '2', round_no: 2, created_at: '2026-12-17T11:00:00Z' },
+      { barcode: '555', qty: 4, counter_name: 'Ali', stand_number: null, round_no: 2, created_at: '2026-12-17T12:00:00Z' },
+    ]);
+    expect(g.map((x) => x.barcode)).toEqual(['555', '777']); // newest first
+    const b = g.find((x) => x.barcode === '777')!;
+    expect(b.total).toBe(5);
+    expect(b.scans).toBe(2);
+    expect(b.who).toEqual(['Ali', 'Sara']);
+    expect(b.stands).toEqual(['1', '2']);
+    expect(b.rounds).toEqual([1, 2]);
+  });
+});

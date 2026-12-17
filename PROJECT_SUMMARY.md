@@ -26,7 +26,7 @@ admin / accountant / counter. Super Admin ثابت: mohamed.mahmoudsalah@breadfa
 - 0007: `access_requests` (طابور الموافقة: `request_access`, `approve_request`, `reject_request`)، `count_schedules` + `start_session_from_schedule`، `sessions.day_no`، `counter_performance`، `app_settings` (باسورد المسح مخزّن SHA-256)، `set_wipe_password`، `round_items.dir`، القفل 5 دقايق.
 - 0008: تعديل ALL DATA (`edit_system_qty`, `edit_counted_qty`)، `counts.is_admin_edit` (تعديلات الأدمن مش بتتحسب شغل جارد)، `delete_user`، FKs المستخدمين بقت `on delete set null`، و`wipe_session` (بيمسح الجلسة كلها من غير أي أرشيف).
 - 0009: `counter_people` (أكتر من شخص على إيميل واحد: اسم + PIN، الـ PIN متخزن sha256 بـ `<user id>:<pin>`)، `counts/unknown_barcodes.person_id`، RPCs: `add_counter_person`, `set_person_pin`, `remove_counter_person`, `list_counter_people`, `my_people`. الهوية (مين جرد/القفل/التعارض/الأداء) بقت `coalesce(person_id, counter_id)`. `claim_item/release_item/recount_state` ليهم `p_person` اختياري. **وفيه إصلاح**: تسجيل "باركود غير معروف" كان بيفشل من 0008 (الـ trigger بيكتب `is_admin_edit` على جدول مالوش العمود).
-- اختبار الـ DB: `bash supabase/tests/run.sh` بيعمل Postgres مؤقت + stub لـ `auth.jwt()/auth.uid()` + يطبّق كل الـ migrations + يشغّل `full.sql`؛ كل سطر PASS أو FAIL (آخر نتيجة 129/129).
+- اختبار الـ DB: `bash supabase/tests/run.sh` بيعمل Postgres مؤقت + stub لـ `auth.jwt()/auth.uid()` + يطبّق كل الـ migrations + يشغّل `full.sql`؛ كل سطر PASS أو FAIL (آخر نتيجة 162/162).
 
 ## الشاشات
 - `/count` الجرد: لو الإيميل عليه أشخاص (من `/admin/users` زرار 👥) لازم الجارد يكتب الـ PIN الأول والاسم بيظهر ويتسجل. خانة باركود كاملة فوق (الرقم بيفضل ظاهر وانت بتكتب الكمية)، تحتها كاميرا + كتابة، تحتهم الكمية. كاميرا بتقرا كل الباركودات (EAN/UPC/Code128… + QR) بالـ BarcodeDetector أو ZXing، 1080p، فلاش. UPC/EAN بيتطابقوا.
@@ -54,6 +54,12 @@ admin / accountant / counter. Super Admin ثابت: mohamed.mahmoudsalah@breadfa
 ## تحديثات الدفعة 4
 - الباركود فاضل ظاهر بعد السكان. الـ PDF كان بيتبني من غير ما يتحفظ (اتصلح، `lib/download.ts`). زرار 📲 تحميل التطبيق (Android: نافذة المتصفح، iPhone: خطوات Safari). كلمة "الجولة/Round" بقت "Check" في الواجهة. علامة مائية بالشعار (`public/watermark.png`). شريط التنقل بيملا العرض من غير سحب. أشخاص متعددين على إيميل واحد بـ PIN.
 
+## تحديثات الدفعة 5
+- migration `0010`: الباركود غير المعروف بقى قايمة مراجعة (`unknown_barcodes.status`)، `link_unknown` (بيربط الباركود بصنف والكمية بتتضاف عليه في Check اللي الصنف اتجرد فيه) و`delete_unknown`؛ `delete_branch` (أدمن لفرع من غير جلسات، سوبر أدمن + تأكيد لو عليه جلسات)؛ `update_snapshot_items` (تعديل السحبة الحالية بملف: بيحدّث/بيضيف اللي في الملف بس) و`list_categories`.
+- `/count`: أي جارد لو الباركود مش موجود يكتب الكمية ويحفظ (بيتسجل للمراجعة). `/session` تاب جديد "منتجات اسكانت بس ملهاش داتا" (ربط بصنف / مسح / سيبه). تصدير Missing SYS بيشمل المفتوح بس.
+- `/admin/branches`: زرار 🗑 مسح الفرع. `/sessions`: اتشال "مواعيد جرد الفروع" (الجدول لسه في الـ DB)، وبقى فيه فلتر باليوم (النهارده افتراضي) والفرع والحالة وعدد الفروع الشغالة.
+- تاب Snapshot: وضعين (استبدال السحبة كلها / تعديل السحبة بملف) + بحث بالكود/الاسم/الباركود/الكاتيجوري وتعديل كمية السيستم لكل صنف. التابات بقت بتلف سطر تاني من غير سحب.
+
 ## الحالة
-كل اللي فوق متنفّذ ومتختبر (tsc، next build، 95 اختبار وحدة، 129 اختبار DB، `wrangler deploy --dry-run`).
-المتبقي عندي: تشغيل migrations 0006→0009 على Supabase، إعداد Google OAuth، تجربة حقيقية بالـ PDA والكاميرا والأوفلاين على موبايل، ومراجعة الافتراضات فوق.
+كل اللي فوق متنفّذ ومتختبر (tsc، next build، 96 اختبار وحدة، 162 اختبار DB، `wrangler deploy --dry-run`).
+المتبقي عندي: تشغيل migrations 0006→0010 على Supabase، إعداد Google OAuth، تجربة حقيقية بالـ PDA والكاميرا والأوفلاين على موبايل، ومراجعة الافتراضات فوق.

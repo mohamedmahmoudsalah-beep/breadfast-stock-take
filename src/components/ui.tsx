@@ -48,14 +48,14 @@ export function Stat({ label, value, sub, tone }: { label: string; value: React.
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string; badge?: number | string }[]; value: T; onChange: (t: T) => void }) {
   return (
-    <div role="tablist" className="flex gap-1 overflow-x-auto rounded-2xl bg-white p-1.5 shadow-sm">
+    <div role="tablist" className="flex flex-wrap gap-1 rounded-2xl bg-white p-1.5 shadow-sm">
       {tabs.map((t) => (
         <button
           key={t.id}
           role="tab"
           aria-selected={value === t.id}
           onClick={() => onChange(t.id)}
-          className={`flex h-12 shrink-0 items-center gap-2 rounded-xl px-4 text-base font-bold ${value === t.id ? 'bg-brand text-white' : 'text-ink/70 hover:bg-mist'}`}
+          className={`flex h-12 min-w-[30%] flex-1 items-center justify-center gap-2 rounded-xl px-3 text-center text-base font-bold ${value === t.id ? 'bg-brand text-white' : 'text-ink/70 hover:bg-mist'}`}
         >
           {t.label}
           {t.badge !== undefined ? (

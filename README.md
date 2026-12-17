@@ -43,7 +43,7 @@ npm run typecheck && npm run build
 ```bash
 npm run typecheck && npm test && npm run build
 ```
-95 اختبار (و129 اختبار DB بـ `bash supabase/tests/run.sh`): الحسابات (variance / accuracy / add-set / التوزيع)، تطبيع الباركود وربط الأعمدة، الـ Sync Queue (أوفلاين، تكرار، backoff، صف سام، undo، استمرار بعد إعادة التشغيل)، كتالوج 47 ألف صنف (delta، حذف، باركودات متعددة)، التصدير، وتغطية الترجمة.
+96 اختبار (و162 اختبار DB بـ `bash supabase/tests/run.sh`): الحسابات (variance / accuracy / add-set / التوزيع)، تطبيع الباركود وربط الأعمدة، الـ Sync Queue (أوفلاين، تكرار، backoff، صف سام، undo، استمرار بعد إعادة التشغيل)، كتالوج 47 ألف صنف (delta، حذف، باركودات متعددة)، التصدير، وتغطية الترجمة.
 اختبارات الـ DB (RLS، الجولات، النتايج، upsert_costs) اتعملت على Supabase بـ rollback ونتايجها في ملخص التسليم.
 
 ## افتراضات محتاجة مراجعة (الشيت الأصلي خاص ومقدرتش أقراه)

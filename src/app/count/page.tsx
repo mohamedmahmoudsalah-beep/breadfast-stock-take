@@ -232,7 +232,6 @@ function CountScreen() {
           <Scanner
           session={session}
           stand={stand}
-          staff={!!staff}
           personId={person?.id ?? null}
           roundList={roundList}
           onSaved={kick}
@@ -289,9 +288,9 @@ function Setup({ branches, branchId, stand, onDone }: { branches: Branch[]; bran
 }
 
 function Scanner({
-  session, stand, staff, personId, roundList, onSaved, engine, pending, online,
+  session, stand, personId, roundList, onSaved, engine, pending, online,
 }: {
-  session: SessionInfo; stand: string; staff: boolean; personId: string | null; roundList: string[] | null; onSaved: () => void;
+  session: SessionInfo; stand: string; personId: string | null; roundList: string[] | null; onSaved: () => void;
   engine: ReturnType<typeof useSync>['engine']; pending: number; online: boolean;
 }) {
   const { t, lang } = usePrefs();
@@ -445,7 +444,7 @@ function Scanner({
   const latest = mine[0];
   const canUndo = latest && queued.has(latest.op_id);
 
-  const qtyReady = !!found || (!!unknown && staff);
+  const qtyReady = !!found || !!unknown;
   const toggleKbd = () => {
     ls.set('bf_kbd', kbd ? '0' : '1');
     setKbd(!kbd);
@@ -507,7 +506,7 @@ function Scanner({
           <div className="space-y-1 rounded-xl border-2 border-red-300 bg-red-50 p-3">
             <p className="text-lg font-extrabold text-red-700">{t('الباركود مش موجود')}</p>
             <p dir="ltr" className="text-start font-bold">{unknown}</p>
-            {!staff ? <p className="text-sm font-semibold">{t('بلّغ المحاسب بالباركود ده وكمّل.')}</p> : null}
+            <p className="text-sm font-semibold">{t('اتأكد من الباركود الأول. لو تمام اكتب الكمية واضغط حفظ، والمحاسب هيراجعه.')}</p>
           </div>
         ) : (
           <p className="rounded-xl bg-mist px-3 py-3 text-center text-sm font-semibold text-ink/60">{t('امسح أو اكتب باركود الصنف')}</p>
@@ -543,14 +542,10 @@ function Scanner({
           aria-label={t('الكمية')}
           className="h-16 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-3xl font-extrabold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20 disabled:bg-mist disabled:opacity-60"
         />
-        {unknown && !staff ? (
-          <Btn variant="soft" className="h-14 w-full text-lg" onClick={reset}>{t('تمام')}</Btn>
-        ) : (
-          <div className="grid grid-cols-[1fr_auto] gap-2">
-            <Btn className="h-14 text-xl" disabled={!qtyReady} onClick={submit}>{unknown ? t('تسجيل كغير معروف') : t('حفظ')}</Btn>
-            <Btn variant="soft" className="h-14" disabled={!found && !unknown} onClick={reset}>{t('إلغاء')}</Btn>
-          </div>
-        )}
+        <div className="grid grid-cols-[1fr_auto] gap-2">
+          <Btn className="h-14 text-xl" disabled={!qtyReady} onClick={submit}>{t('حفظ')}</Btn>
+          <Btn variant="soft" className="h-14" disabled={!found && !unknown} onClick={reset}>{t('إلغاء')}</Btn>
+        </div>
         <ErrorBox>{err}</ErrorBox>
 
         <p className="text-sm font-semibold text-ink/70">

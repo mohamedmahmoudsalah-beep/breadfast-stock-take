@@ -9,7 +9,6 @@ import { usePrefs } from '@/components/Prefs';
 import { Btn, ErrorBox, card, today } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
 import type { Branch } from '@/lib/types';
-import { SchedulePanel } from '@/components/SchedulePanel';
 import { dateLabel } from '@/lib/export';
 
 export default function SessionsPage() {
@@ -20,7 +19,7 @@ export default function SessionsPage() {
   );
 }
 
-interface Row { id: string; session_date: string; day_no: number; status: string; current_round: number; branches: { name: string } | null }
+interface Row { id: string; branch_id: string; session_date: string; day_no: number; status: string; current_round: number; branches: { name: string } | null }
 
 function Sessions() {
   const { t } = usePrefs();
@@ -34,19 +33,25 @@ function Sessions() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [fDate, setFDate] = useState(today()); // the day filter ('' = every day), starts on today
+  const [fBranch, setFBranch] = useState('');
+  const [fStatus, setFStatus] = useState<'' | 'open' | 'closed'>('');
+
   const load = useCallback(async () => {
-    const [s, b] = await Promise.all([
-      supabase.from('sessions').select('id,session_date,day_no,status,current_round,branches(name)').order('session_date', { ascending: false }).order('created_at', { ascending: false }).limit(60),
-      supabase.from('branches').select('id,name,active').eq('active', true).order('name'),
-    ]);
+    let q = supabase.from('sessions').select('id,branch_id,session_date,day_no,status,current_round,branches(name)').order('session_date', { ascending: false }).order('created_at', { ascending: false }).limit(300);
+    if (fDate) q = q.eq('session_date', fDate);
+    const [s, b] = await Promise.all([q, supabase.from('branches').select('id,name,active').eq('active', true).order('name')]);
     if (s.error) setErr(s.error.message);
     setRows((s.data ?? []) as unknown as Row[]);
     const bl = (b.data ?? []) as Branch[];
     setBranches(bl);
-    if (!branchId && bl[0]) setBranchId(bl[0].id);
+    setBranchId((cur) => cur || bl[0]?.id || '');
     setLoading(false);
-  }, [branchId]);
+  }, [fDate]);
   useEffect(() => { void load(); }, [load]);
+
+  const shown = rows.filter((r) => (!fBranch || r.branch_id === fBranch) && (!fStatus || r.status === fStatus));
+  const openNow = new Set(rows.filter((r) => r.status === 'open').map((r) => r.branch_id)).size;
 
   async function create() {
     if (!branchId) return;
@@ -73,14 +78,36 @@ function Sessions() {
         </div>
         {branches.length === 0 && !loading ? <p className="text-sm text-ink/70">{profile?.role === 'admin' ? t('ضيف فروع الأول من صفحة الفروع.') : t('مفيش فروع مضافة لحسابك.')}</p> : null}
       </div>
-      <SchedulePanel branches={branches} />
+      <div className={`${card} space-y-3`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="me-auto font-extrabold">{t('فلتر')}</p>
+          <button onClick={() => setFDate(today())} className={`h-11 rounded-xl px-4 font-bold ${fDate === today() ? 'bg-brand text-white' : 'bg-mist'}`}>{t('النهارده')}</button>
+          <button onClick={() => setFDate('')} className={`h-11 rounded-xl px-4 font-bold ${fDate === '' ? 'bg-brand text-white' : 'bg-mist'}`}>{t('كل الأيام')}</button>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <input type="date" dir="ltr" value={fDate} onChange={(e) => setFDate(e.target.value)} className="h-12 rounded-xl border border-black/10 px-3 text-base" aria-label={t('اليوم')} />
+          <select value={fBranch} onChange={(e) => setFBranch(e.target.value)} className="h-12 rounded-xl border border-black/10 px-3 text-base">
+            <option value="">{t('كل الفروع')}</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+          <select value={fStatus} onChange={(e) => setFStatus(e.target.value as '' | 'open' | 'closed')} className="h-12 rounded-xl border border-black/10 px-3 text-base">
+            <option value="">{t('كل الحالات')}</option>
+            <option value="open">{t('مفتوحة')}</option>
+            <option value="closed">{t('مقفولة')}</option>
+          </select>
+        </div>
+        <p className="text-sm font-semibold text-ink/70">
+          {fDate ? <>{t('في اليوم ده:')} <span dir="ltr" className="font-extrabold text-brand">{openNow}</span> {t('فرع شغال')} · </> : null}
+          <span dir="ltr" className="font-extrabold">{shown.length}</span> {t('جلسة')}
+        </p>
+      </div>
       <ErrorBox>{err}</ErrorBox>
       <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
-        {loading ? <p className="p-6 text-center text-ink/60">{t('جاري التحميل…')}</p> : rows.length === 0 ? (
-          <p className="p-8 text-center text-lg font-semibold text-ink/70">{t('لسه مفيش جلسات.')}</p>
+        {loading ? <p className="p-6 text-center text-ink/60">{t('جاري التحميل…')}</p> : shown.length === 0 ? (
+          <p className="p-8 text-center text-lg font-semibold text-ink/70">{t('مفيش جلسات بالفلتر ده.')}</p>
         ) : (
           <ul className="divide-y divide-black/5">
-            {rows.map((r) => (
+            {shown.map((r) => (
               <li key={r.id}>
                 <Link href={`/session/?s=${r.id}`} className="flex min-h-16 items-center gap-3 p-4 hover:bg-mist">
                   <span className="min-w-0 flex-1 truncate text-lg font-bold">{r.branches?.name}</span>

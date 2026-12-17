@@ -279,6 +279,71 @@ select pg_temp.run(:'adm', $$delete_user('00000000-0000-0000-0000-00000000001e')
 select pg_temp.ok('deleting a login deletes its people', not exists (select 1 from counter_people where name = 'Zed'));
 select pg_temp.ok('anon cannot call the new functions', pg_temp.anon('my_people()') like 'ERR:%' and pg_temp.anon('add_counter_person(gen_random_uuid(), ''A'', ''1234'')') like 'ERR:%');
 
+-- ---------- 0010: unknown barcodes -> review list, delete a branch ----------
+insert into products(product_id, name) values ('PNEW', 'Never counted');
+select pg_temp.stmt('dave@x.com', $$insert into unknown_barcodes(session_id, round_no, barcode, qty, stand_number, client_op_id) values ('00000000-0000-0000-0000-0000000000e9', 2, '777', 2, '1', gen_random_uuid()), ('00000000-0000-0000-0000-0000000000e9', 2, '777', 3, '2', gen_random_uuid()), ('00000000-0000-0000-0000-0000000000e9', 2, '555', 4, '2', gen_random_uuid()), ('00000000-0000-0000-0000-0000000000e9', 2, '888', 1, '2', gen_random_uuid())$$);
+select pg_temp.ok('counter can save an unknown barcode (all open)', (select count(*) from unknown_barcodes where status = 'open' and barcode in ('777', '555', '888')) = 4);
+select pg_temp.stmt('dave@x.com', $$insert into unknown_barcodes(session_id, round_no, barcode, qty, client_op_id, status, linked_product_id) values ('00000000-0000-0000-0000-0000000000e9', 2, '666', 1, gen_random_uuid(), 'linked', 'P1')$$);
+select pg_temp.ok('a client cannot pre-mark a row as linked', (select status from unknown_barcodes where barcode = '666') = 'open' and (select linked_product_id from unknown_barcodes where barcode = '666') is null);
+select pg_temp.ok('dashboard counts open barcodes, not rows', pg_temp.run(:'adm', $$(select (session_progress('00000000-0000-0000-0000-0000000000e9') ->> 'unknown')::int)$$) >= '4');
+select pg_temp.ok('counter cannot link', pg_temp.run('dave@x.com', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '777', 'P3')$$) like 'ERR:%');
+select pg_temp.ok('counter cannot delete a barcode', pg_temp.run('dave@x.com', $$delete_unknown('00000000-0000-0000-0000-0000000000e9', '888')$$) like 'ERR:%');
+select pg_temp.ok('accountant of another branch cannot link', pg_temp.run('acc@x.com', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '777', 'P3')$$) like 'ERR:%');
+select pg_temp.ok('unknown product refused', pg_temp.run(:'adm', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '777', 'NOPE')$$) like 'ERR:%unknown product%');
+create temp table lk as select (select sum(qty) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and product_id = 'P3' and round_no = 1) as before_qty, pg_temp.run(:'adm', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '777', 'P3')$$) as res;
+select pg_temp.ok('link adds the total to the round where the product was counted', (select before_qty from lk) = 1 and (select res from lk) like '%"qty": 5.000%'
+  and (select sum(qty) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and product_id = 'P3' and round_no = 1) = 6
+  and (select count(*) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and product_id = 'P3' and round_no = 2) = 0);
+select pg_temp.ok('linked rows are marked, with the product', (select count(*) from unknown_barcodes where barcode = '777' and status = 'linked' and linked_product_id = 'P3' and resolved_by is not null) = 2);
+select pg_temp.ok('the link is an admin edit (not counted as guard work)', (select bool_and(is_admin_edit) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and product_id = 'P3' and barcode = '777'));
+select pg_temp.ok('linking twice is refused', pg_temp.run(:'adm', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '777', 'P3')$$) like 'ERR:%nothing to link%');
+create temp table lk2 as select pg_temp.run(:'adm', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '555', 'PNEW')$$) as res;
+select pg_temp.ok('never-counted product: added in the scanned round', (select res from lk2) like '%"round": 2%'
+  and (select sum(qty) from counts where session_id = '00000000-0000-0000-0000-0000000000e9' and product_id = 'PNEW' and round_no = 2) = 4);
+create temp table dl as select pg_temp.run(:'adm', $$delete_unknown('00000000-0000-0000-0000-0000000000e9', '888')$$) as res;
+select pg_temp.ok('staff can delete a barcode', (select res from dl) = '1' and not exists (select 1 from unknown_barcodes where barcode = '888'));
+select pg_temp.ok('deleting again is refused', pg_temp.run(:'adm', $$delete_unknown('00000000-0000-0000-0000-0000000000e9', '888')$$) like 'ERR:%');
+select pg_temp.ok('left alone = still open', (select status from unknown_barcodes where barcode = '666') = 'open');
+select pg_temp.ok('link and delete are audited', (select count(*) from audit_log where action in ('LINK_UNKNOWN', 'DELETE_UNKNOWN')) >= 3);
+select pg_temp.ok('closed session cannot be linked', (select pg_temp.run(:'adm', $$close_session('00000000-0000-0000-0000-0000000000e9')$$)) is not null and pg_temp.run(:'adm', $$link_unknown('00000000-0000-0000-0000-0000000000e9', '666', 'P1')$$) like 'ERR:%closed%');
+
+-- snapshot merge + categories
+insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000bb', 'FP11');
+insert into user_branches values ('00000000-0000-0000-0000-00000000001d', '00000000-0000-0000-0000-0000000000bb');
+insert into sessions(id, branch_id) values ('00000000-0000-0000-0000-0000000000eb', '00000000-0000-0000-0000-0000000000bb');
+insert into products(product_id, name, internal_category) values ('SN1', 'Snap one', 'Dairy'), ('SN2', 'Snap two', 'Dairy'), ('SN3', 'Snap three', 'Bakery');
+select pg_temp.ok('no pull yet -> cannot merge', pg_temp.run(:'adm', $$update_snapshot_items('00000000-0000-0000-0000-0000000000eb', '[{"product_id":"SN1","system_qty":5}]'::jsonb)$$) like 'ERR:%no system snapshot%');
+insert into snapshots(id, session_id, version) values ('00000000-0000-0000-0000-00000000aaaa', '00000000-0000-0000-0000-0000000000eb', 1);
+insert into snapshot_items values ('00000000-0000-0000-0000-00000000aaaa', 'SN1', 10), ('00000000-0000-0000-0000-00000000aaaa', 'SN2', 20);
+create temp table mg as select pg_temp.run(:'adm', $$update_snapshot_items('00000000-0000-0000-0000-0000000000eb', '[{"product_id":"SN1","system_qty":7},{"product_id":"SN3","system_qty":3},{"product_id":"SN3","system_qty":2},{"product_id":null,"system_qty":1}]'::jsonb)$$) as res;
+select pg_temp.ok('merge updates, adds, skips junk', (select res from mg) like '%"added": 1%' and (select res from mg) like '%"updated": 1%' and (select res from mg) like '%"merged": 1%' and (select res from mg) like '%"skipped": 1%');
+select pg_temp.ok('merged qty replaced, duplicates summed, others untouched', (select system_qty from snapshot_items where product_id = 'SN1' and snapshot_id = '00000000-0000-0000-0000-00000000aaaa') = 7
+  and (select system_qty from snapshot_items where product_id = 'SN3' and snapshot_id = '00000000-0000-0000-0000-00000000aaaa') = 5
+  and (select system_qty from snapshot_items where product_id = 'SN2' and snapshot_id = '00000000-0000-0000-0000-00000000aaaa') = 20);
+select pg_temp.ok('row_count follows the merge', (select row_count from snapshots where id = '00000000-0000-0000-0000-00000000aaaa') = 3);
+select pg_temp.ok('counter cannot merge', pg_temp.run('dave@x.com', $$update_snapshot_items('00000000-0000-0000-0000-0000000000eb', '[]'::jsonb)$$) like 'ERR:%');
+select pg_temp.ok('merge is audited', (select count(*) from audit_log where action = 'UPDATE_SNAPSHOT_ITEMS') = 1);
+select pg_temp.ok('categories list for staff only', pg_temp.run(:'adm', $$(select count(*) from list_categories() where internal_category in ('Dairy', 'Bakery'))$$) = '2' and pg_temp.run('dave@x.com', $$(select count(*) from list_categories())$$) like 'ERR:%');
+create temp table es as select pg_temp.run(:'adm', $$edit_system_qty('00000000-0000-0000-0000-0000000000eb', 'SN2', 25)$$) as res;
+select pg_temp.ok('system qty can still be edited per product', (select res from es) not like 'ERR:%' and (select system_qty from snapshot_items where product_id = 'SN2' and snapshot_id = '00000000-0000-0000-0000-00000000aaaa') = 25);
+
+-- delete a branch
+insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000ba', 'EmptyBranch');
+insert into users(id, email, name, role) values ('00000000-0000-0000-0000-0000000000ad', 'adm2@x.com', 'Adm2', 'admin');
+select pg_temp.ok('counter cannot delete a branch', pg_temp.run('dave@x.com', $$delete_branch('00000000-0000-0000-0000-0000000000ba')$$) like 'ERR:%');
+select pg_temp.ok('accountant cannot delete a branch', pg_temp.run('acc@x.com', $$delete_branch('00000000-0000-0000-0000-0000000000ba')$$) like 'ERR:%');
+select pg_temp.ok('branch with sessions is refused without force', pg_temp.run(:'adm', $$delete_branch('00000000-0000-0000-0000-0000000000b9')$$) like 'ERR:%branch has sessions: 1%');
+select pg_temp.ok('a normal admin cannot force it', pg_temp.run('adm2@x.com', $$delete_branch('00000000-0000-0000-0000-0000000000b9', true)$$) like 'ERR:%super admin%');
+create temp table db1 as select pg_temp.run('adm2@x.com', $$delete_branch('00000000-0000-0000-0000-0000000000ba')$$) as res;
+select pg_temp.ok('an admin deletes an empty branch', (select res from db1) like '%"sessions": 0%' and not exists (select 1 from branches where name = 'EmptyBranch'));
+create temp table db2 as select pg_temp.run(:'adm', $$delete_branch('00000000-0000-0000-0000-0000000000b9', true)$$) as res;
+select pg_temp.ok('super admin force-deletes a branch with its sessions and data', (select res from db2) like '%"sessions": 1%'
+  and not exists (select 1 from branches where name = 'FP9') and not exists (select 1 from sessions where id = '00000000-0000-0000-0000-0000000000e9')
+  and not exists (select 1 from counts where session_id = '00000000-0000-0000-0000-0000000000e9') and not exists (select 1 from unknown_barcodes where session_id = '00000000-0000-0000-0000-0000000000e9')
+  and not exists (select 1 from user_branches where branch_id = '00000000-0000-0000-0000-0000000000b9'));
+select pg_temp.ok('branch deletion is audited', (select count(*) from audit_log where action = 'DELETE_BRANCH') = 2);
+select pg_temp.ok('products and users are untouched by a branch delete', exists (select 1 from products where product_id = 'P3') and exists (select 1 from users where email = 'dave@x.com'));
+
 -- ---------- report ----------
 select case when pass then 'PASS  ' else 'FAIL  ' end || label from res order by n;
 select 'TOTAL ' || count(*) filter (where pass) || ' pass / ' || count(*) filter (where not pass) || ' fail' from res;
