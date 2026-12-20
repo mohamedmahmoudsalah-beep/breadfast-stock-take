@@ -1,0 +1,9 @@
+\set u random(1, 100)
+\set p random(1, 47000)
+select quote_literal(email) as e, quote_literal(sid::text) as sid from bench_users where rn = :u \gset
+BEGIN;
+select set_config('request.jwt.claims', json_build_object('email', :e::text, 'sub', '00000000-0000-0000-0000-000000000001')::text, true);
+set local role authenticated;
+select product_count_info(:sid::uuid, 1, 'P' || :p);
+insert into counts(session_id, round_no, product_id, barcode, qty, mode, stand_number, client_op_id, client_ts) values (:sid::uuid, 1, 'P' || :p, '7' || lpad(:p::text, 12, '0'), 2, 'add', '1', gen_random_uuid(), now());
+COMMIT;

@@ -55,8 +55,15 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     await engineRef.current?.flush({ force: true });
   }, []);
 
+  // A save asks for a send. Scans that follow each other within a moment travel in ONE request (the queue is on the phone
+  // either way, so nothing is lost if the page closes); at most ~1 request per second per phone however fast they scan.
+  const kickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const kick = useCallback(() => {
-    void engineRef.current?.flush();
+    if (kickTimer.current) return;
+    kickTimer.current = setTimeout(() => {
+      kickTimer.current = null;
+      void engineRef.current?.flush();
+    }, 900);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready
         .then((reg) => (reg as unknown as { sync?: { register: (t: string) => Promise<void> } }).sync?.register('flush-counts'))

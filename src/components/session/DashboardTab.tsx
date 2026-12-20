@@ -4,16 +4,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProgressBar, Stat, card, fmt, timeAgo } from '../ui';
 import { usePrefs } from '../Prefs';
 import { supabase } from '@/lib/supabase';
-import { progressOf, type ResultRow } from '@/lib/calc';
 
 interface Progress {
   round: number;
+  expected: number;
+  counted: number;
   unknown: number;
   counters: { id: string; name: string; items: number; ops: number; last_at: string }[];
   recent: { name: string; product: string; qty: number; mode: string; stand: string | null; at: string }[];
 }
 
-export function DashboardTab({ sessionId, rows }: { sessionId: string; rows: ResultRow[] }) {
+export function DashboardTab({ sessionId }: { sessionId: string }) {
   const { t, lang } = usePrefs();
   const [p, setP] = useState<Progress | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -30,10 +31,10 @@ export function DashboardTab({ sessionId, rows }: { sessionId: string; rows: Res
       .channel(`counts-${sessionId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'counts', filter: `session_id=eq.${sessionId}` }, () => {
         if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => void load(), 2500);
+        timer.current = setTimeout(() => void load(), 6000);
       })
       .subscribe();
-    const poll = setInterval(() => void load(), 30_000);
+    const poll = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
     return () => {
       clearInterval(poll);
       if (timer.current) clearTimeout(timer.current);
@@ -41,8 +42,10 @@ export function DashboardTab({ sessionId, rows }: { sessionId: string; rows: Res
     };
   }, [sessionId, load]);
 
-  const pr = progressOf(rows);
-  const noSnapshot = rows.length === 0;
+  const expected = p?.expected ?? 0;
+  const counted = p?.counted ?? 0;
+  const pr = { expected, counted, remaining: Math.max(0, expected - counted), pct: expected ? Math.round((counted / expected) * 1000) / 10 : 0 };
+  const noSnapshot = !!p && expected === 0;
   return (
     <div className="space-y-4">
       <div className={`${card} space-y-3`}>

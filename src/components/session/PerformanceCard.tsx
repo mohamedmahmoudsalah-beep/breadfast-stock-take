@@ -19,7 +19,7 @@ export function PerformanceCard({ sessionId }: { sessionId: string }) {
       if (!stop && data) setRows((data as Record<string, unknown>[]).map((r) => perfOf(normalizePerf(r))));
     };
     void load();
-    const id = setInterval(() => void load(), 30_000);
+    const id = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
     return () => { stop = true; clearInterval(id); };
   }, [sessionId]);
 

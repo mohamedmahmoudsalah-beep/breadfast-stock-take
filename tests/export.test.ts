@@ -72,13 +72,28 @@ describe('excel export', () => {
     expect(dateLabel('2026-12-14', 1)).toBe('14 12 2026 Day 1');
     expect(dateLabel('2026-01-05', 2)).toBe('05 01 2026 Day 2');
   });
-  it('SUM carries the sheet indicators and the branch name', () => {
-    const sum = by('SUM').rows;
+  it('SUM follows the reference layout: branch + Grand Total, then every Internal Cat. and a Grand Total', () => {
+    const sheet = by('SUM');
+    const sum = sheet.rows;
     expect(sum[0][0]).toBe('FP Name');
     expect(sum[0]).toContain('Accuracy %');
+    expect(sum[0]).toHaveLength(16);
     expect(sum[1][0]).toBe('Alexandria FP #1');
     expect(sum[1][1]).toBe(4); // count of item = system items
-    expect(sum[3][0]).toBe('Internal Category');
+    expect(sum[2][0]).toBe('Grand Total');
+    expect(sum[4][0]).toBe('Internal Cat.');
+    expect(sheet.headers).toEqual([4]);
+    expect(sum[5][0]).toBe('Cat');
+    expect(sum.at(-1)?.[0]).toBe('Grand Total');
+    expect(sheet.totals).toEqual([2, sum.length - 1]);
+  });
+  it('SUM shows losses as negatives and keeps gain / loss in amounts', () => {
+    const sum = by('SUM').rows;
+    const b = sum[1];
+    const lossQty = b[9] as number, gainQty = b[10] as number;
+    expect(lossQty).toBeLessThanOrEqual(0);
+    expect(gainQty).toBeGreaterThanOrEqual(0);
+    expect((b[11] as number)).toBeCloseTo(gainQty + lossQty, 3); // Variance = gain + loss
   });
   it('adds an Unknown Barcodes sheet only when needed', () => {
     const s = buildExportSheets({ branchName: 'X', results, counts, unknown: [{ barcode: '123', qty: 1, counter_name: 'Ali', stand_number: '1', round_no: 1, created_at: 'x' }] });

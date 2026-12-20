@@ -15,6 +15,8 @@ import { getMeta, setMeta, type MyCount } from '@/lib/db';
 import { catalogSize, lookupLocal, syncCatalog } from '@/lib/catalog';
 import { fetchCatalogPage } from '@/lib/catalogRemote';
 import { feedbackFail, feedbackOk } from '@/lib/feedback';
+import { usePolling } from '@/lib/usePolling';
+import { BURST_IDLE_MS, BurstDetector, isEnterKey, isTabKey, splitTerminator } from '@/lib/scanner';
 import type { Branch } from '@/lib/types';
 import { dateLabel } from '@/lib/export';
 
@@ -170,11 +172,7 @@ function CountScreen() {
     setSessionMsg(cached ? null : t('مفيش جلسة محفوظة على الجهاز. اتصل بالنت مرة.'));
   }, [db, branchId, sessionId, t]);
 
-  useEffect(() => {
-    void loadSession();
-    const id = setInterval(() => navigator.onLine && void loadSession(), 20_000);
-    return () => clearInterval(id);
-  }, [loadSession]);
+  usePolling(() => (navigator.onLine ? loadSession() : undefined), 30_000);
 
   // recount list for round > 1
   const round = session?.current_round ?? 1;
@@ -369,6 +367,15 @@ function Scanner({
     barcodeRef.current?.focus();
   }, []);
 
+  // the cursor goes to the quantity box the moment a product (or an unknown barcode) is on screen — not after a network call
+  useEffect(() => {
+    if (!found && !unknown) return;
+    const el = qtyRef.current;
+    el?.focus();
+    const again = setTimeout(() => qtyRef.current?.focus(), 80); // a scanner's trailing key can steal it back on some PDAs
+    return () => clearTimeout(again);
+  }, [found, unknown]);
+
   const countedItems = useMemo(() => new Set(mine.map((m) => m.product_id)).size, [mine]);
 
   function reset() {
@@ -382,11 +389,22 @@ function Scanner({
     setTimeout(() => barcodeRef.current?.focus(), 0);
   }
 
+  // A scan must never wait for the network. The product is found in the phone's own catalog, the quantity box gets the
+  // cursor at once, and "who already counted this" arrives a moment later (or never, offline).
+  const scanSeq = useRef(0);
+  const lastCommit = useRef({ code: '', at: 0 });
+
   async function onScan(raw: string) {
     const c = raw.trim();
     if (!c || !db) return;
+    // Enter + idle-timer + camera can all report the same scan: the first one wins
+    const now = Date.now();
+    if (lastCommit.current.code === c && now - lastCommit.current.at < 500) return;
+    lastCommit.current = { code: c, at: now };
+    const seq = ++scanSeq.current;
     setErr(null);
     const p = await lookupLocal(db, c);
+    if (seq !== scanSeq.current) return;
     if (!p) {
       feedbackFail();
       setFound(null);
@@ -402,29 +420,34 @@ function Scanner({
     setScanned(c);
     setFound(p);
     setCode(c); // the number stays on screen while the quantity is typed
-    // already counted in this round? (everyone's total + who) — never shows system qty
-    const local = (await db.getAllFromIndex('mycounts', 'by-session', session.id)).filter((m) => m.round_no === round && m.product_id === p.product_id);
-    const pendingIds = new Set((await db.getAll('queue')).map((o) => o.op_id));
-    const localPending = local.filter((m) => pendingIds.has(m.op_id)).reduce((s, m) => s + m.qty, 0);
-    let info: Existing | null = null;
-    if (navigator.onLine) {
-      try {
-        const res = await Promise.race([
-          supabase.rpc('product_count_info', { p_session: session.id, p_round: round, p_product: p.product_id }),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 2500)),
-        ]);
-        if (!res.error && res.data) {
-          const d = res.data as { total: number; counters: { name: string; qty: number }[] };
-          info = { total: Number(d.total) + localPending, counters: d.counters.map((x) => ({ name: x.name, qty: Number(x.qty) })), offline: false };
-        }
-      } catch { /* fall back to local */ }
-    }
-    if (!info && local.length) {
-      info = { total: local.reduce((s, m) => s + m.qty, 0), counters: [{ name: t('أنت'), qty: local.reduce((s, m) => s + m.qty, 0) }], offline: true };
-    }
-    setExisting(info && info.total + info.counters.length > 0 ? info : null);
-    if (info && info.total > 0) feedbackFail();
-    setTimeout(() => qtyRef.current?.focus(), 0);
+    setExisting(null);
+    void loadExisting(p.product_id, seq);
+  }
+
+  /** already counted in this round? (everyone's total + who) — never shows system qty */
+  async function loadExisting(productId: string, seq: number) {
+    if (!db) return;
+    const local = (await db.getAllFromIndex('mycounts', 'by-session', session.id)).filter((m) => m.round_no === round && m.product_id === productId);
+    const pendingIds = new Set((await db.getAllKeys('queue')) as string[]);
+    const localPending = local.filter((m) => pendingIds.has(m.op_id)).reduce((s2, m) => s2 + m.qty, 0);
+    const localTotal = local.reduce((s2, m) => s2 + m.qty, 0);
+    const fromLocal: Existing | null = local.length ? { total: localTotal, counters: [{ name: t('أنت'), qty: localTotal }], offline: true } : null;
+    if (seq !== scanSeq.current) return;
+    setExisting(fromLocal);
+    if (!navigator.onLine) return;
+    try {
+      const res = await Promise.race([
+        supabase.rpc('product_count_info', { p_session: session.id, p_round: round, p_product: productId }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
+      ]);
+      if (seq !== scanSeq.current) return; // the guard already scanned something else
+      if (!res.error && res.data) {
+        const d = res.data as { total: number; counters: { name: string; qty: number }[] };
+        const info: Existing = { total: Number(d.total) + localPending, counters: d.counters.map((x) => ({ name: x.name, qty: Number(x.qty) })), offline: false };
+        setExisting(info.total + info.counters.length > 0 ? info : null);
+        if (info.total > 0) feedbackFail();
+      }
+    } catch { /* keep what the phone knows */ }
   }
 
   async function save() {
@@ -490,6 +513,43 @@ function Scanner({
     setKbd(!kbd);
     barcodeRef.current?.focus();
   };
+  // ---- reading a scan: whatever way the scanner ends it (Enter, Tab, a line break in the text, or no ending at all) ----
+  const burst = useRef(new BurstDetector());
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const codeRef = useRef('');
+  codeRef.current = code;
+  const commitCode = (value: string) => {
+    if (idle.current) clearTimeout(idle.current);
+    burst.current.reset();
+    void onScan(value);
+  };
+  const onCodeChange = (value: string) => {
+    const { text, ended } = splitTerminator(value);
+    setCode(text);
+    if (idle.current) clearTimeout(idle.current);
+    if (ended) return commitCode(text); // the scanner typed its own line break / tab into the field
+    burst.current.push(Date.now());
+    if (burst.current.isScan(text.length)) {
+      // no terminator at all: characters came in as a burst, so once they stop it was a scan
+      idle.current = setTimeout(() => {
+        if (codeRef.current === text) commitCode(text);
+      }, BURST_IDLE_MS);
+    }
+  };
+  // some Android PDA builds report the scanner's Enter only as a "line break" input event
+  useEffect(() => {
+    const el = barcodeRef.current;
+    if (!el) return;
+    const h = (ev: Event) => {
+      if ((ev as InputEvent).inputType === 'insertLineBreak') {
+        ev.preventDefault();
+        commitCode(el.value);
+      }
+    };
+    el.addEventListener('beforeinput', h);
+    return () => el.removeEventListener('beforeinput', h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onScan]);
   const submit = () => void (unknown ? saveUnknown() : save());
 
   return (
@@ -509,11 +569,12 @@ function Scanner({
         <input
           ref={barcodeRef}
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => onCodeChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            // Enter (most PDAs), Tab (some wedge setups) or any "Enter" the device reports in another way ends the scan
+            if (isEnterKey(e.nativeEvent) || isTabKey(e.nativeEvent)) {
               e.preventDefault();
-              void onScan(code);
+              commitCode(code);
             }
           }}
           onFocus={(e) => e.currentTarget.select()} /* the next scan replaces the old number */
@@ -575,7 +636,13 @@ function Scanner({
           value={qty}
           disabled={!qtyReady}
           onChange={(e) => setQty(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          onKeyDown={(e) => {
+            if (isEnterKey(e.nativeEvent)) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          enterKeyHint="done"
           inputMode="decimal"
           dir="ltr"
           placeholder={t('الكمية')}

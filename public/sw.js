@@ -1,9 +1,9 @@
 /* Breadfast Stock Take service worker: app shell offline + background sync trigger.
    Supabase / API traffic is never cached (different origin, skipped below). */
-const VERSION = 'v3';
+const VERSION = 'v4'; // bump to drop the old hashed-asset cache after a release
 const STATIC = `bf-static-${VERSION}`;
 const PAGES = `bf-pages-${VERSION}`;
-const SHELL = ['/', '/count/', '/recount/', '/logo.png', '/manifest.webmanifest'];
+const SHELL = ['/', '/count/', '/recount/', '/logo.png', '/watermark.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

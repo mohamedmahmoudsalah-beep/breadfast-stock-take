@@ -4,7 +4,7 @@ import { matchPerson, normalizePin, pinHash, validPin } from '@/lib/people';
 
 describe('PDF', () => {
   it('builds a real PDF file', async () => {
-    const doc = await buildSheetPdf({ headers: ['Product', 'Qty'], rows: [['Milk', 3], ['Bread', 5]] } as never, 'Test', null);
+    const doc = await buildSheetPdf({ name: 'T', rows: [['Product', 'Qty'], ['Milk', 3], ['Bread', 5]] }, 'Test', null);
     const blob = doc.output('blob');
     expect(blob.size).toBeGreaterThan(1000);
     const head = new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()).slice(0, 5));
@@ -74,5 +74,105 @@ describe('Checks picker ordering', () => {
     const q = [mk('x', 'increase', 0, 2, 100), mk('y', 'increase', 0, 9, 1)];
     expect(sortRows(q, 'value')[0].product_id).toBe('x');
     expect(sortRows(q, 'qty')[0].product_id).toBe('y');
+  });
+});
+
+import fs from 'fs';
+import { categoryGrid, countedCategories, dayWord, minutesText, weekdayAr, buildMinutesPdf } from '@/lib/minutes';
+import { tokenize } from '@/lib/arabicPdf';
+import { formatCell, sumSheet } from '@/lib/export';
+import { buildStyledWorkbook } from '@/lib/excelStyled';
+
+const rr = (id: string, cat: string | null, status: ResultRow['status'], sys: number, cnt: number, cost = 10): ResultRow => ({
+  product_id: id, name: id, internal_category: cat, barcode: null, system_qty: sys, counted_qty: cnt, variance: cnt - sys, cost, status, last_round: 1,
+});
+
+describe('inventory minutes (محضر الجرد)', () => {
+  const results = [rr('a', 'Food', 'increase', 10, 13), rr('b', 'Milk', 'decrease', 5, 4), rr('c', 'Water', 'not_counted', 3, 0), rr('d', 'sourdough', 'matched', 2, 2), rr('e', null, 'matched', 1, 1)];
+  it('names the day of the week and the ordinal day', () => {
+    expect(weekdayAr('2026-12-12')).toBe('السبت');
+    expect(weekdayAr('2026-12-17')).toBe('الخميس');
+    expect(dayWord(1)).toBe('First Day');
+    expect(dayWord(2)).toBe('Second Day');
+    expect(dayWord(9)).toBe('Day 9');
+  });
+  it('lists only counted categories, A→Z ignoring case, in three columns filled column by column', () => {
+    expect(countedCategories(results)).toEqual(['Food', 'Milk', 'sourdough']); // Water was not counted, no-category skipped
+    const g = categoryGrid(['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    expect(g).toEqual([['A', 'D', 'G'], ['B', 'E', ''], ['C', 'F', '']]);
+  });
+  it('writes the figures like the template: physical vs system, and a net surplus', () => {
+    const t = minutesText({ branchName: 'Alexandria FP #3', sessionDate: '2026-12-17', dayNo: 2, results });
+    expect(t.dateLine).toBe('انة فى يوم ( الخميس ) الموافق 17 / 12 / 2026 م');
+    expect(t.title).toBe('محضر جرد المخزون بمخزن / Alexandria FP #3 Day 2');
+    expect(t.compare[0]).toContain('( 20 )'); // physical qty 13+4+0+2+1
+    expect(t.compare[0]).toContain('( 200 )'); // physical amount
+    expect(t.compare[1]).toContain('( 21 )'); // system qty
+    expect(t.compare[1]).toContain('( 210 )'); // system amount
+    expect(t.net).toBe('و تم وجود صافي (عجز) بقيمه 10 جنيه مصري لاغير.');
+    expect(t.dayWord).toBe('Second Day');
+  });
+  it('says surplus (زياده) when physical is more, and a match when equal', () => {
+    const more = minutesText({ branchName: 'X', sessionDate: '2026-12-17', dayNo: 1, results: [rr('a', 'F', 'increase', 1, 5)] });
+    expect(more.net).toContain('(زياده)');
+    const same = minutesText({ branchName: 'X', sessionDate: '2026-12-17', dayNo: 1, results: [rr('a', 'F', 'matched', 2, 2)] });
+    expect(same.net).toContain('(تطابق)');
+  });
+  it('builds a 2-page PDF (portrait report + landscape SUM) with the Arabic font embedded', async () => {
+    const assets = {
+      logo: null,
+      fontRegular: fs.readFileSync('public/fonts/NotoNaskhArabic-Regular.ttf').toString('base64'),
+      fontBold: fs.readFileSync('public/fonts/NotoNaskhArabic-Bold.ttf').toString('base64'),
+    };
+    const doc = await buildMinutesPdf({ branchName: 'Alexandria FP #3', sessionDate: '2026-12-17', dayNo: 2, results }, assets);
+    expect(doc.getNumberOfPages()).toBe(2);
+    const head = new TextDecoder().decode(new Uint8Array(doc.output('arraybuffer')).slice(0, 5));
+    expect(head).toBe('%PDF-');
+  });
+});
+
+describe('Arabic text layout for PDF', () => {
+  it('keeps "( 31,719 )" and a date as one left-to-right run, splits brackets and punctuation off Arabic words', () => {
+    const tk = tokenize('بكميات ( 31,719 ) جنيه.');
+    expect(tk.map((x) => [x.text, x.dir])).toEqual([['بكميات', 'ar'], ['(', 'ltr'], ['31,719', 'ltr'], [')', 'ltr'], ['جنيه', 'ar'], ['.', 'pun']]);
+    const date = tokenize('الموافق 12 / 12 / 2026 م');
+    expect(date.map((x) => x.dir)).toEqual(['ar', 'ltr', 'ltr', 'ltr', 'ltr', 'ltr', 'ar']);
+    const paren = tokenize('(زياده)');
+    expect(paren.map((x) => [x.text, x.dir])).toEqual([[')', 'brk'], ['زياده', 'ar'], ['(', 'brk']]); // mirrored, drawn on their own
+  });
+});
+
+describe('report formatting', () => {
+  it('formats numbers and never shows -0', () => {
+    expect(formatCell(1234.5, 'num')).toBe('1,234.50');
+    expect(formatCell(1234, 'num')).toBe('1,234');
+    expect(formatCell(-0, 'num')).toBe('0');
+    expect(formatCell(-0.001, 'int')).toBe('0');
+    expect(formatCell(0.9468, 'pct2')).toBe('94.68%');
+    expect(formatCell(1.02, 'pct0')).toBe('102%');
+    expect(formatCell(null, 'num')).toBe('');
+  });
+  it('the styled Excel has the company purple header, grid borders and number formats', async () => {
+    const sheet = sumSheet({ branchName: 'FP', results: [rr('a', 'Food', 'increase', 10, 13)], counts: [], unknown: [] });
+    const { wb } = await buildStyledWorkbook([sheet]);
+    const ws = wb.Sheets.SUM as Record<string, { v?: unknown; s?: { fill?: { fgColor?: { rgb?: string } }; font?: { bold?: boolean }; border?: { left?: { style?: string } } }; z?: string }>;
+    expect(ws.A1.s?.fill?.fgColor?.rgb).toBe('9D1F80');
+    expect(ws.A1.s?.font?.bold).toBe(true);
+    expect(ws.A1.s?.border?.left?.style).toBe('thin');
+    expect(ws.I2.z).toBe('0%');
+    expect(ws.P2.z).toBe('0.00%');
+    expect(ws.A3.s?.fill?.fgColor?.rgb).toBe('9D1F80'); // Grand Total row
+  });
+});
+
+import { diffBarcode } from '@/lib/barcodeDiff';
+describe('barcode hints', () => {
+  it('marks the digit that is different, missing or extra in the catalog barcode', () => {
+    expect(diffBarcode('6001000000012', '6001000000011')).toEqual({ head: '600100000001', mid: '1', tail: '' }); // last digit wrong
+    expect(diffBarcode('600100000001', '6001000000011')).toEqual({ head: '600100000001', mid: '1', tail: '' }); // last digit missing in the scan
+    expect(diffBarcode('6001000000011', '6001000000011')).toEqual({ head: '6001000000011', mid: '', tail: '' });
+    const mid = diffBarcode('6001000000082', '6001000000028');
+    expect(mid.head + mid.mid + mid.tail).toBe('6001000000028'); // always rebuilds the catalog barcode
+    expect(diffBarcode('60010000000111', '6001000000011').head.length).toBeGreaterThan(8); // extra digit in the scan
   });
 });

@@ -7,6 +7,30 @@ export interface Sheet {
   rows: Cell[][];
   /** index of the table header row; rows above it are a preamble (FP name, date, totals). Default 0. */
   header?: number;
+  /** more header rows further down (a sheet made of several stacked tables, like SUM) */
+  headers?: number[];
+  /** rows drawn as "total" rows (purple, bold) */
+  totals?: number[];
+  /** per-column display format for Excel and PDF; columns without one keep their raw value */
+  formats?: Record<number, CellFormat>;
+}
+/** int: 1,234 · num: 1,234 or 1,234.56 · pct0 / pct2: a fraction shown as 98% / 98.25% */
+export type CellFormat = 'int' | 'num' | 'pct0' | 'pct2';
+
+/** The text a number shows as in the PDF (Excel gets the number and a matching number format). */
+export function formatCell(value: Cell | undefined, format?: CellFormat): string {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value !== 'number' || !format) return String(value);
+  const grp = (n: number, d: number) => {
+    const r = Number(n.toFixed(d));
+    return (r === 0 ? 0 : r).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); // never "-0"
+  };
+  switch (format) {
+    case 'int': return grp(value, 0);
+    case 'num': return Number.isInteger(Math.round(value * 100) / 100) ? grp(Math.round(value * 100) / 100, 0) : grp(value, 2);
+    case 'pct0': return `${grp(value * 100, 0)}%`;
+    case 'pct2': return `${grp(value * 100, 2)}%`;
+  }
 }
 
 /** Columns of the reference workbook's All Data / Increase / Decrease / Missing SYS sheets. */
@@ -114,26 +138,25 @@ function missingPhySheet(input: ExportInput): Sheet {
   };
 }
 
-function sumSheet(input: ExportInput): Sheet {
+const SUM_FORMATS: Record<number, CellFormat> = { 1: 'int', 2: 'num', 3: 'num', 4: 'num', 5: 'num', 6: 'num', 7: 'num', 8: 'pct0', 9: 'num', 10: 'num', 11: 'num', 12: 'num', 13: 'num', 14: 'num', 15: 'pct2' };
+
+/** The SUM sheet exactly like the reference workbook: the branch + Grand Total block, then every Internal Cat. */
+export function sumSheet(input: ExportInput): Sheet {
   const sum = summarize(input.results);
-  const head: Cell[] = [
-    'FP Name', 'Count of Item', 'System Qty', 'Physical Qty', 'Variance Qty', 'System Amount', 'Physical Amount', 'Variance Amount',
-    'Phy vs Sys %', 'Loss Qty', 'Gain Qty', 'Loss Amount', 'Gain Amount', 'Accuracy %',
+  const head = (first: string): Cell[] => [
+    first, 'Count of Item', 'System Qty', 'Physical Qty', 'Variance Qty', 'System Amount', 'Physical Amount', 'Variance Amount', 'Phy vs Sys %',
+    'Loss Qty', 'Gain Qty', 'Variance', 'Loss Amount', 'Gain Amount', 'Variance', 'Accuracy %',
   ];
+  const frac = (p: number | null): number | null => (p === null ? null : Math.round(p * 100) / 10000);
   const line = (name: string, b: typeof sum.total): Cell[] => [
-    name, b.items, b.systemQty, b.physicalQty, b.varianceQty, b.systemAmount, b.physicalAmount, b.varianceAmount,
-    b.phyVsSysPct, b.lossQty, b.gainQty, b.lossAmount, b.gainAmount, b.accuracyPct,
+    name, b.items, v(b.systemQty), v(b.physicalQty), v(b.varianceQty), m(b.systemAmount), m(b.physicalAmount), m(b.varianceAmount), frac(b.phyVsSysPct),
+    0 - v(b.lossQty) || 0, v(b.gainQty), v(b.varianceQty), 0 - m(b.lossAmount) || 0, m(b.gainAmount), m(b.varianceAmount), frac(b.accuracyPct),
   ];
-  return {
-    name: 'SUM',
-    rows: [
-      head, line(input.branchName, sum.total), [],
-      ['Internal Category', 'Count of Item', 'Missing Items', 'Missing Qty', 'SKU VAR', 'QTY VAR', 'System Amount', 'Physical Amount', 'Variance Amount', 'Accuracy %'],
-      ...sum.byCategory.map(({ category, block: b }) => [
-        category, b.items, b.notCountedItems, b.notCountedQty, b.skuVar, b.qtyVar, b.systemAmount, b.physicalAmount, b.varianceAmount, b.accuracyPct,
-      ] as Cell[]),
-    ],
-  };
+  const rows: Cell[][] = [head('FP Name'), line(input.branchName, sum.total), line('Grand Total', sum.total), [], head('Internal Cat.')];
+  const headers = [4];
+  for (const { category, block } of sum.byCategory) rows.push(line(category, block));
+  rows.push(line('Grand Total', sum.total));
+  return { name: 'SUM', rows, header: 0, headers, totals: [2, rows.length - 1], formats: SUM_FORMATS };
 }
 
 export type DatasetId = 'all' | 'increase' | 'decrease' | 'missing_phy' | 'missing_sys' | 'sum';

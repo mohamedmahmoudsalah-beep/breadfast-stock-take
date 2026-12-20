@@ -264,6 +264,12 @@ select pg_temp.ok('product info lists both people and the total', pg_temp.run('d
   and pg_temp.run('dave@x.com', $$product_count_info('00000000-0000-0000-0000-0000000000e9', 2, 'P2')$$) like '%Sara%'
   and pg_temp.run('dave@x.com', $$(product_count_info('00000000-0000-0000-0000-0000000000e9', 2, 'P2') ->> 'total')::numeric$$) = '3.000');
 
+select pg_temp.ok('counted_at marks counted round items', (select count(*) from round_items where session_id = '00000000-0000-0000-0000-0000000000e9' and round_no = 2 and counted_at is not null) = 2);
+select pg_temp.ok('recount_state totals come from round_items', pg_temp.run('dave@x.com', $$(recount_state('00000000-0000-0000-0000-0000000000e9') ->> 'done_total')::int$$) = '2'
+  and pg_temp.run('dave@x.com', $$(recount_state('00000000-0000-0000-0000-0000000000e9') ->> 'total')::int$$) = '2');
+select pg_temp.ok('recount_state since: only newly counted items are listed', pg_temp.run('dave@x.com', $$jsonb_array_length(recount_state('00000000-0000-0000-0000-0000000000e9', now() + interval '1 hour') -> 'done')$$) = '0'
+  and pg_temp.run('dave@x.com', $$jsonb_array_length(recount_state('00000000-0000-0000-0000-0000000000e9', null) -> 'done')$$) = '2');
+
 -- changing a PIN, removing people
 select pg_temp.ok('counter cannot change a PIN', pg_temp.run('dave@x.com', format($$set_person_pin(%L, '4321')$$, (select id from pp where k = 'ali'))) like 'ERR:%');
 select pg_temp.ok('admin changes a PIN; the old one stops matching', pg_temp.run(:'adm', format($$set_person_pin(%L, '4321')$$, (select id from pp where k = 'ali'))) is not null
@@ -345,6 +351,41 @@ select pg_temp.ok('search treats % and _ as plain characters', pg_temp.run(:'adm
 select pg_temp.ok('counter cannot search stock', pg_temp.run('dave@x.com', $$(select count(*) from search_stock('00000000-0000-0000-0000-0000000000eb', 'SN', null))$$) like 'ERR:%');
 select pg_temp.ok('round compare / conflicts / recount list use the same category', pg_temp.run(:'adm', $$(select count(*) from round_compare('00000000-0000-0000-0000-0000000000eb'))$$) is not null
   and pg_temp.run('dave@x.com', $$(select count(*) from recount_items('00000000-0000-0000-0000-0000000000eb'))$$) is not null);
+
+-- 0012: performance helpers keep the same behaviour
+create temp table tu as select updated_at as u0 from products where product_id = 'SN1';
+update products set name = name where product_id = 'SN1';
+select pg_temp.ok('a re-upload with no change keeps updated_at (phones do not re-download the catalog)', (select updated_at from products where product_id = 'SN1') = (select u0 from tu));
+update products set name = 'Snap one v2' where product_id = 'SN1';
+select pg_temp.ok('a real change moves updated_at', (select updated_at from products where product_id = 'SN1') > (select u0 from tu));
+update products set name = 'Snap one' where product_id = 'SN1';
+
+-- 0013: similar barcodes + light dashboard numbers
+update products set barcode = '6001000000011' where product_id = 'SN1';
+update products set barcode = '6001000000028' where product_id = 'SN2';
+insert into product_barcodes(barcode, product_id) values ('7001000000035', 'SN3');
+insert into products(product_id, name, internal_category, barcode) values ('SNX', 'Look-alike not in the pull', 'Dairy', '6001000000013');
+select pg_temp.ok('a digit missing from the scan -> the product, "missing"', pg_temp.run(:'adm', $$(select kind from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '600100000001') where product_id = 'SN1')$$) = 'missing');
+select pg_temp.ok('a digit too many -> "extra"', pg_temp.run(:'adm', $$(select kind from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '60010000000111') where product_id = 'SN1')$$) = 'extra');
+select pg_temp.ok('one wrong digit -> "different"', pg_temp.run(:'adm', $$(select kind from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000012') where product_id = 'SN1')$$) = 'different');
+select pg_temp.ok('two neighbours swapped -> "swapped"', pg_temp.run(:'adm', $$(select kind from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000082') where product_id = 'SN2')$$) = 'swapped');
+select pg_temp.ok('also finds the extra barcodes of a product', pg_temp.run(:'adm', $$(select product_id from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '700100000003'))$$) = 'SN3');
+select pg_temp.ok('the exact barcode itself is not a suggestion', pg_temp.run(:'adm', $$(select count(*) from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000011') where barcode = '6001000000011')$$) = '0');
+select pg_temp.ok('in the pull and not counted comes first, with its system qty', pg_temp.run(:'adm', $$(select product_id from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000012') limit 1)$$) = 'SN1'
+  and pg_temp.run(:'adm', $$(select count(*) from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000012') where product_id = 'SNX' and system_qty is null)$$) = '1');
+select pg_temp.ok('far-off or too short codes give nothing', pg_temp.run(:'adm', $$(select count(*) from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '9999999999999'))$$) = '0'
+  and pg_temp.run(:'adm', $$(select count(*) from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '123'))$$) = '0');
+select pg_temp.ok('counter cannot ask for suggestions', pg_temp.run('dave@x.com', $$(select count(*) from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '600100000001'))$$) like 'ERR:%');
+insert into counts(session_id, round_no, product_id, qty, mode, counter_id, counter_name, client_op_id) values ('00000000-0000-0000-0000-0000000000eb', 1, 'SN2', 3, 'add', (select id from users where email = 'dave@x.com'), 'Dave', gen_random_uuid());
+select pg_temp.ok('a counted product is flagged counted', pg_temp.run(:'adm', $$(select counted from similar_barcodes('00000000-0000-0000-0000-0000000000eb', '6001000000082') where product_id = 'SN2')$$) = 'true');
+select pg_temp.ok('dashboard: expected / counted come from the server', pg_temp.run(:'adm', $$(session_progress('00000000-0000-0000-0000-0000000000eb') ->> 'expected')::int$$) = '3' and pg_temp.run(:'adm', $$(session_progress('00000000-0000-0000-0000-0000000000eb') ->> 'counted')::int$$) = '1');
+select pg_temp.run(:'adm', $$edit_system_qty('00000000-0000-0000-0000-0000000000eb', 'SN3', 0)$$);
+select pg_temp.ok('an item with no system qty and no count is not expected', pg_temp.run(:'adm', $$(session_progress('00000000-0000-0000-0000-0000000000eb') ->> 'expected')::int$$) = '2');
+select pg_temp.run(:'adm', $$edit_system_qty('00000000-0000-0000-0000-0000000000eb', 'SN3', 5)$$);
+select pg_temp.ok('slimmer counts table: only the indexes the queries use', not exists (select 1 from pg_indexes where tablename = 'counts' and indexname in ('counts_counter_idx', 'counts_session_created_idx', 'counts_session_product_idx', 'counts_id_key'))
+  and exists (select 1 from pg_indexes where tablename = 'counts' and indexname = 'counts_lookup_idx') and exists (select 1 from pg_indexes where tablename = 'counts' and indexname = 'counts_client_op_id_key'));
+
+select pg_temp.ok('ping works for the keep-alive (no login) and returns nothing private', pg_temp.anon('ping()') = '1');
 
 -- delete a branch
 insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000ba', 'EmptyBranch');

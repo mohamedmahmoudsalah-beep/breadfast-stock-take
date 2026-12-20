@@ -1,0 +1,2 @@
+Noto Naskh Arabic (c) The Noto Project Authors, SIL Open Font License 1.1 - https://openfontlicense.org
+Used only to print Arabic text in the inventory report PDF.

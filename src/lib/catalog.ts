@@ -34,25 +34,27 @@ export async function syncCatalog(
     const tx = db.transaction(['products', 'barcodes'], 'readwrite');
     const products = tx.objectStore('products');
     const barcodes = tx.objectStore('barcodes');
+    // First download: the store is empty, so there is nothing old to remove (it saves a lookup per product).
+    // Requests are queued without waiting for each one; the transaction finishes them together.
+    const firstRun = cursor === null && loaded === 0;
+    const jobs: Promise<unknown>[] = [];
     for (const r of rows) {
-      // drop old barcodes of this product, then re-add the current ones
-      for (const k of await barcodes.index('by-product').getAllKeys(r.product_id)) await barcodes.delete(k);
+      if (!firstRun) {
+        // drop old barcodes of this product, then re-add the current ones
+        for (const k of await barcodes.index('by-product').getAllKeys(r.product_id)) jobs.push(barcodes.delete(k));
+      }
       if (!r.active) {
-        await products.delete(r.product_id);
+        jobs.push(products.delete(r.product_id));
         removed += 1;
         continue;
       }
-      await products.put({
-        product_id: r.product_id,
-        barcode: r.barcode,
-        name: r.name,
-        internal_category: r.internal_category,
-      });
+      jobs.push(products.put({ product_id: r.product_id, barcode: r.barcode, name: r.name, internal_category: r.internal_category }));
       const codes = new Set<string>();
       if (r.barcode) codes.add(r.barcode);
       for (const b of r.product_barcodes ?? []) codes.add(b.barcode);
-      for (const code of codes) await barcodes.put({ barcode: code, product_id: r.product_id });
+      for (const code of codes) jobs.push(barcodes.put({ barcode: code, product_id: r.product_id }));
     }
+    await Promise.all(jobs);
     await tx.done;
     const last = rows[rows.length - 1];
     cursor = { ts: last.updated_at, pid: last.product_id };

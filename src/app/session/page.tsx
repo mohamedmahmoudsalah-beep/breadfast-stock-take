@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/AppShell';
@@ -22,6 +22,8 @@ import { NoBarcodeCard } from '@/components/session/NoBarcodeCard';
 import { WipeCard } from '@/components/session/WipeCard';
 import { PerformanceCard } from '@/components/session/PerformanceCard';
 import { downloadWorkbook } from '@/lib/excel';
+import { downloadMinutesPdf } from '@/lib/minutes';
+import { usePolling } from '@/lib/usePolling';
 import type { ResultRow } from '@/lib/calc';
 
 export default function SessionPage() {
@@ -55,11 +57,7 @@ function SessionView() {
     const { data } = await supabase.from('unknown_barcodes').select('barcode').eq('session_id', id).eq('status', 'open').limit(2000);
     setUnknownCount(new Set((data ?? []).map((r: { barcode: string }) => r.barcode)).size);
   }, [id]);
-  useEffect(() => {
-    void refreshUnknown();
-    const poll = setInterval(() => void refreshUnknown(), 30_000);
-    return () => clearInterval(poll);
-  }, [refreshUnknown]);
+  usePolling(refreshUnknown, 60_000);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -75,12 +73,21 @@ function SessionView() {
   }, [id]);
 
   useEffect(() => { void load(); }, [load]);
-  // keep results fresh while counters work
-  useEffect(() => {
+  // The result rows are big (one per item). The dashboard gets its numbers from a small server call, so the rows are only
+  // refreshed on the tabs that list them: every 3 minutes while visible, when a tab is opened after a minute, or by the button.
+  const lastRows = useRef(Date.now());
+  const refreshRows = useCallback(async () => {
     if (!id) return;
-    const iv = setInterval(() => void fetchResults(id).then(setRows).catch(() => undefined), 20_000);
-    return () => clearInterval(iv);
+    try {
+      setRows(await fetchResults(id));
+      lastRows.current = Date.now();
+    } catch { /* keep the previous rows */ }
   }, [id]);
+  const rowTab = tab === 'results' || tab === 'sum' || tab === 'rounds' || tab === 'snapshot';
+  usePolling(refreshRows, 180_000, { immediate: false, enabled: !!id && rowTab });
+  useEffect(() => {
+    if (rowTab && Date.now() - lastRows.current > 60_000) void refreshRows();
+  }, [tab, rowTab, refreshRows]);
 
   const loadInput = useCallback(async (): Promise<ExportInput> => {
     const [counts, unknown, results] = await Promise.all([fetchRawCounts(id!), fetchUnknown(id!), fetchResults(id!)]);
@@ -96,8 +103,23 @@ function SessionView() {
   const downloadAll = useCallback(async () => {
     if (!id || !sess) throw new Error('no session');
     const input = await loadInput();
-    downloadWorkbook(buildExportSheets(input), `${input.branchName} ${sess.session_date} Day ${sess.day_no}.xlsx`);
+    await downloadWorkbook(buildExportSheets(input), `${input.branchName} ${sess.session_date} Day ${sess.day_no}.xlsx`);
   }, [id, sess, loadInput]);
+
+  const [minutesBusy, setMinutesBusy] = useState(false);
+  async function exportMinutes() {
+    if (!id || !sess) return;
+    setMinutesBusy(true);
+    setErr(null);
+    try {
+      const results = await fetchResults(id);
+      await downloadMinutesPdf({ branchName: sess.branches?.name ?? 'Branch', sessionDate: sess.session_date, dayNo: sess.day_no, results }, `Inventory Minutes - ${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}.pdf`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setMinutesBusy(false);
+    }
+  }
 
   async function exportXlsx() {
     setExporting(true);
@@ -123,7 +145,11 @@ function SessionView() {
           <h1 className="text-2xl font-extrabold">{sess.branches?.name} <span dir="ltr" className="text-base font-semibold text-ink/60">{dateLabel(sess.session_date, sess.day_no)}</span></h1>
           <p className="text-sm font-semibold text-ink/70">{t('Check')} <span dir="ltr">{sess.current_round}</span> · {closed ? t('مقفولة') : t('مفتوحة')}</p>
         </div>
-        <Btn disabled={exporting || rows.length === 0} onClick={() => void exportXlsx()}>{exporting ? '…' : `⬇ ${t('تصدير Excel')}`}</Btn>
+        <div className="flex flex-wrap gap-2">
+          <Btn variant="soft" onClick={() => void load()}>🔄 {t('تحديث')}</Btn>
+          {closed ? <Btn variant="ghost" disabled={minutesBusy || rows.length === 0} onClick={() => void exportMinutes()}>{minutesBusy ? '…' : `📄 ${t('تحميل محضر الجرد PDF')}`}</Btn> : null}
+          <Btn disabled={exporting || rows.length === 0} onClick={() => void exportXlsx()}>{exporting ? '…' : `⬇ ${t('تصدير Excel')}`}</Btn>
+        </div>
       </div>
       <ErrorBox>{err}</ErrorBox>
       <Tabs<Tab>
@@ -139,12 +165,12 @@ function SessionView() {
           { id: 'snapshot', label: 'Snapshot' },
         ]}
       />
-      {tab === 'dash' ? <><DashboardTab sessionId={sess.id} rows={rows} /><PerformanceCard sessionId={sess.id} /></> : null}
+      {tab === 'dash' ? <><DashboardTab sessionId={sess.id} /><PerformanceCard sessionId={sess.id} /></> : null}
       {tab === 'results' ? <div className="space-y-3"><DownloadBar input={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} only={['increase', 'decrease', 'missing_phy', 'missing_sys']} /><ResultsTab rows={rows} /></div> : null}
       {tab === 'unknown' ? <UnknownTab sessionId={sess.id} closed={closed} onChanged={() => { void load(); void refreshUnknown(); }} /> : null}
       {tab === 'alldata' ? <AllDataTab data={allData} load={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} sessionId={sess.id} onEdited={() => { void load(); void loadInput().then(setAllData); }} /> : null}
       {tab === 'rounds' ? <RoundsTab sessionId={sess.id} branchId={sess.branch_id} round={sess.current_round} closed={closed} rows={rows} onChanged={() => void load()} /> : null}
-      {tab === 'sum' ? <SumTab rows={rows} /> : null}
+      {tab === 'sum' ? <SumTab rows={rows} branchName={sess.branches?.name ?? 'Branch'} loadInput={loadInput} filename={`${sess.branches?.name ?? 'Branch'} ${sess.session_date} Day ${sess.day_no}`} /> : null}
       {tab === 'snapshot' ? (
         <div className="space-y-4">
           <SnapshotTab sessionId={sess.id} closed={closed} onUploaded={() => void load()} />

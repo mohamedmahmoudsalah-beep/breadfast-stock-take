@@ -328,4 +328,11 @@ export const en: Record<string, string> = {
   "مجرود": "Counted",
   "الاسم": "Name",
   "اختار اللي عاوز الجاردين يجرّدوه تاني. دوس ▾ تشوف الأصناف (الأكبر الأول) وتحدد صنف صنف. هيظهر لهم في قايمة مقسّمة بالكاتيجوري.": "Choose what guards should count again. Tap ▾ to see the items (largest first) and tick them one by one. They get a list split by category.",
+  "تحميل محضر الجرد PDF": "Download inventory report PDF",
+  "تحديث": "Refresh",
+  "ناقص رقم": "One digit missing",
+  "رقم زيادة": "One digit extra",
+  "رقمين مقلوبين": "Two digits swapped",
+  "رقم مختلف": "One digit different",
+  "باركودات قريبة من": "Barcodes close to",
 };

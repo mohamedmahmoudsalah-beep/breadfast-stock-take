@@ -65,7 +65,7 @@ export function RoundsTab({
       setConflicts(((cf.data ?? []) as Conflict[]).map((c) => ({ ...c, qty: Number(c.qty) })));
     };
     void tick();
-    const id = setInterval(() => void tick(), 10_000);
+    const id = setInterval(() => { if (!document.hidden) void tick(); }, 15_000);
     return () => { stop = true; clearInterval(id); };
   }, [sessionId, round]);
 

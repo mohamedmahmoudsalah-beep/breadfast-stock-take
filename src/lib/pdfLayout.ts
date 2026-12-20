@@ -27,5 +27,5 @@ export function fitColumnWidths(header: string[], body: string[][], total: numbe
 
 export const isNumericColumn = (body: string[][], i: number) => {
   const vals = body.slice(0, 200).map((r) => r[i]).filter((s) => s !== undefined && s !== '');
-  return vals.length > 0 && vals.every((s) => /^-?[\d.,]+$/.test(s));
+  return vals.length > 0 && vals.every((s) => /^-?[\d.,]+%?$/.test(s));
 };

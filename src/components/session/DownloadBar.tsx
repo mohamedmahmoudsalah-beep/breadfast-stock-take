@@ -21,7 +21,7 @@ export function DownloadBar({ input, filename, only }: { input: () => Promise<Ex
       const data = await input();
       const sheet = buildDataset(id, data);
       const base = `${filename} - ${sheet.name}`;
-      if (kind === 'xlsx') downloadWorkbook([sheet], `${base}.xlsx`);
+      if (kind === 'xlsx') await downloadWorkbook([sheet], `${base}.xlsx`);
       else await downloadSheetPdf(sheet, `${data.branchName} — ${sheet.name}${data.dateLabel ? ` — ${data.dateLabel}` : ''}`, `${base}.pdf`);
     } catch (e) {
       setErr((e as Error).message);
@@ -32,9 +32,11 @@ export function DownloadBar({ input, filename, only }: { input: () => Promise<Ex
 
   return (
     <div className={`${card} space-y-3 p-4`}>
-      <select value={id} onChange={(e) => setId(e.target.value as DatasetId)} className="h-12 w-full rounded-xl border border-black/10 bg-white px-3 text-base font-bold">
-        {list.map((d) => <option key={d.id} value={d.id}>{t(d.label)}</option>)}
-      </select>
+      {list.length > 1 ? (
+        <select value={id} onChange={(e) => setId(e.target.value as DatasetId)} className="h-12 w-full rounded-xl border border-black/10 bg-white px-3 text-base font-bold">
+          {list.map((d) => <option key={d.id} value={d.id}>{t(d.label)}</option>)}
+        </select>
+      ) : null}
       <div className="grid grid-cols-2 gap-2">
         <Btn className="h-12" disabled={busy !== null} onClick={() => void go('xlsx')}>{busy === 'xlsx' ? '…' : '⬇ Excel'}</Btn>
         <Btn variant="soft" className="h-12" disabled={busy !== null} onClick={() => void go('pdf')}>{busy === 'pdf' ? '…' : '⬇ PDF'}</Btn>

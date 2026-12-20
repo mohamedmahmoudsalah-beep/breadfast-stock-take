@@ -8,6 +8,7 @@ import { usePrefs } from '@/components/Prefs';
 import { useSync } from '@/components/SyncProvider';
 import { CameraScanner } from '@/components/CameraScanner';
 import { PersonGate } from '@/components/PersonGate';
+import { usePolling } from '@/lib/usePolling';
 import { usePerson } from '@/components/PersonProvider';
 import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
@@ -126,13 +127,7 @@ function Recount() {
     setMsg(null);
   }, [branchId, sessionId, db, localDone, t, personId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    void poll();
-    const id = setInterval(() => {
-      if (!document.hidden) void poll();
-    }, 8000);
-    return () => clearInterval(id);
-  }, [poll]);
+  usePolling(poll, 10_000);
 
   const lockMap = useMemo(() => new Map(locked.map((l) => [l.product_id, l])), [locked]);
   const groups = useMemo(() => groupRemaining(items, tab, done, q), [items, tab, done, q]);

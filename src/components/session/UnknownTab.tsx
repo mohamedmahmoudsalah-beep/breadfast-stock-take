@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { usePrefs } from '../Prefs';
 import { Btn, ErrorBox, card, fmt, timeAgo } from '../ui';
+import { diffBarcode, type SimilarHit } from '@/lib/barcodeDiff';
 
 interface UnknownRow {
   barcode: string;
@@ -60,6 +61,7 @@ export function UnknownTab({ sessionId, closed, onChanged }: { sessionId: string
   const [open, setOpen] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Hit[]>([]);
+  const [similar, setSimilar] = useState<SimilarHit[]>([]);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -99,6 +101,25 @@ export function UnknownTab({ sessionId, closed, onChanged }: { sessionId: string
       clearTimeout(h);
     };
   }, [q, open]);
+
+  // barcodes one character away from the scanned one (or from the one typed in the box), with the product's name
+  useEffect(() => {
+    if (!open) return setSimilar([]);
+    const typed = q.trim();
+    const code = /^[0-9A-Za-z]{4,}$/.test(typed) ? typed : open;
+    let stale = false;
+    const h = setTimeout(async () => {
+      const { data, error } = await supabase.rpc('similar_barcodes', { p_session: sessionId, p_barcode: code, p_limit: 12 });
+      if (!stale) setSimilar(error ? [] : ((data ?? []) as SimilarHit[]).map((r) => ({ ...r, system_qty: r.system_qty === null ? null : Number(r.system_qty) })));
+    }, typed === '' ? 0 : 300);
+    return () => {
+      stale = true;
+      clearTimeout(h);
+    };
+  }, [open, q, sessionId]);
+
+  const kindText = (k: SimilarHit['kind']) =>
+    k === 'missing' ? t('ناقص رقم') : k === 'extra' ? t('رقم زيادة') : k === 'swapped' ? t('رقمين مقلوبين') : t('رقم مختلف');
 
   async function link(g: Group, p: Hit) {
     if (!window.confirm(`${t('تضيف')} ${fmt(g.total, 3)} ${t('على')} "${p.name}"؟`)) return;
@@ -156,7 +177,33 @@ export function UnknownTab({ sessionId, closed, onChanged }: { sessionId: string
                   placeholder={t('ابحث باسم الصنف أو الـ ID أو الباركود الصح')}
                   className="h-14 w-full rounded-xl border border-black/10 bg-white px-4 text-lg outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
                 />
-                {q.trim().length >= 2 && hits.length === 0 ? <p className="text-sm font-semibold text-ink/60">{t('مفيش نتايج.')}</p> : null}
+                {similar.length ? (
+                  <div className="space-y-1">
+                    <p className="text-sm font-extrabold text-brand">{t('باركودات قريبة من')} <span dir="ltr">{/^[0-9A-Za-z]{4,}$/.test(q.trim()) ? q.trim() : g.barcode}</span></p>
+                    <ul className="space-y-1">
+                      {similar.map((h) => {
+                        const d = diffBarcode(/^[0-9A-Za-z]{4,}$/.test(q.trim()) ? q.trim() : g.barcode, h.barcode);
+                        return (
+                          <li key={`${h.product_id}-${h.barcode}`}>
+                            <button disabled={busy} onClick={() => void link(g, h)} className="w-full rounded-xl bg-white p-3 text-start shadow-sm ring-1 ring-brand/20 active:scale-[0.99] disabled:opacity-60">
+                              <span className="block font-bold">{h.name}</span>
+                              <span dir="ltr" className="block text-start text-lg font-extrabold tracking-wide">
+                                {d.head}<mark className="rounded bg-amber-200 px-0.5 text-red-700">{d.mid || '·'}</mark>{d.tail}
+                              </span>
+                              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink/70">
+                                <span className="rounded-full bg-brand-50 px-2 py-0.5 font-bold text-brand">{kindText(h.kind)}</span>
+                                <span>{h.internal_category ?? '—'} · ID <span dir="ltr">{h.product_id}</span></span>
+                                {h.system_qty === null ? <span className="font-bold text-amber-700">{t('مش في السحبة')}</span> : <span>{t('السيستم')}: <span dir="ltr" className="font-bold">{fmt(h.system_qty, 3)}</span></span>}
+                                {h.system_qty !== null && !h.counted ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">{t('لسه ما اتجردش')}</span> : null}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+                {q.trim().length >= 2 && hits.length === 0 && similar.length === 0 ? <p className="text-sm font-semibold text-ink/60">{t('مفيش نتايج.')}</p> : null}
                 <ul className="space-y-1">
                   {hits.map((h) => (
                     <li key={h.product_id}>

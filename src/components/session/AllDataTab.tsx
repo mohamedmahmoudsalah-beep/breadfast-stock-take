@@ -112,11 +112,11 @@ export function AllDataTab({ data, load, filename, sessionId, onEdited }: {
 
       {sheet ? (
         <div className={`${card} overflow-x-auto p-0`}>
-          <table dir="ltr" className="w-full min-w-[1500px] text-xs">
-            <thead className="bg-mist">
+          <table dir="ltr" className="w-full min-w-[1500px] border-collapse text-xs">
+            <thead className="bg-brand text-white">
               <tr>
-                <th className="px-2 py-2 text-start">{t('الحالة')}</th>
-                {sheet.rows[sheet.header!].map((h, i) => <th key={i} className="whitespace-nowrap px-2 py-2 text-start">{String(h)}</th>)}
+                <th className="border border-white/25 px-2 py-2.5 text-center">{t('الحالة')}</th>
+                {sheet.rows[sheet.header!].map((h, i) => <th key={i} className="whitespace-nowrap border border-white/25 px-2 py-2.5 text-center">{String(h)}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -124,13 +124,13 @@ export function AllDataTab({ data, load, filename, sessionId, onEdited }: {
                 const row = filtered[i];
                 const [label, cls] = STATUS_LABEL[row.status];
                 return (
-                  <tr key={row.product_id} className="border-t border-black/5">
-                    <td className="px-2 py-1.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-bold ${cls}`}>{t(label)}</span></td>
+                  <tr key={row.product_id} className="odd:bg-white even:bg-brand-50/40">
+                    <td className="border border-black/15 px-2 py-1.5 text-center"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-bold ${cls}`}>{t(label)}</span></td>
                     {r.map((c, j) => {
                       const field = EDITABLE[j];
                       const isEditing = field && editing?.pid === row.product_id && editing.field === field;
                       return (
-                        <td key={j} className="whitespace-nowrap px-2 py-1.5">
+                        <td key={j} className="whitespace-nowrap border border-black/15 px-2 py-1.5">
                           {isEditing ? (
                             <input
                               autoFocus dir="ltr" inputMode="decimal" value={editing.value} disabled={busy}

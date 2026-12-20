@@ -1,0 +1,13 @@
+{
+  // A tiny, separate Worker. It only wakes up twice a week and asks Supabase a trivial question, so the free project is
+  // not paused during the months between count periods. Deploy once:  cd keepalive && npx wrangler deploy
+  "name": "breadfast-stock-take-keepalive",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "triggers": { "crons": ["0 6 * * 1,4"] },
+  "vars": {
+    "SUPABASE_URL": "https://zviuulifscvmqmtkalqa.supabase.co",
+    // the same publishable key as NEXT_PUBLIC_SUPABASE_ANON_KEY in the app (it is public by design)
+    "SUPABASE_PUBLISHABLE_KEY": "PASTE_THE_PUBLISHABLE_KEY_HERE"
+  }
+}

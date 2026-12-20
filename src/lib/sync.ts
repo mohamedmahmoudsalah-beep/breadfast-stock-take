@@ -44,10 +44,18 @@ export class SyncEngine {
     };
   }
 
-  private async emit() {
-    if (this.listeners.size === 0) return;
-    const s = await this.state();
-    this.listeners.forEach((l) => l(s));
+  private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Listeners only draw badges, so bursts of changes are folded into one update (each one reads the whole queue). */
+  private emit(): Promise<void> {
+    if (this.listeners.size === 0 || this.emitTimer) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.emitTimer = setTimeout(async () => {
+        this.emitTimer = null;
+        const s = await this.state();
+        this.listeners.forEach((l) => l(s));
+        resolve();
+      }, 120);
+    });
   }
 
   async enqueue(op: Omit<QueueOp, 'created' | 'status' | 'attempts' | 'next_at'>, mine?: MyCount) {
@@ -55,7 +63,7 @@ export class SyncEngine {
     await tx.objectStore('queue').put({ ...op, created: this.now(), status: 'pending', attempts: 0, next_at: 0 });
     if (mine) await tx.objectStore('mycounts').put(mine);
     await tx.done;
-    await this.emit();
+    void this.emit();
   }
 
   /** Undo the newest operation of this session that has not left the device yet. */
@@ -68,7 +76,7 @@ export class SyncEngine {
         await tx.objectStore('queue').delete(m.op_id);
         await tx.objectStore('mycounts').delete(m.op_id);
         await tx.done;
-        await this.emit();
+        void this.emit();
         return m;
       }
       return null; // newest op already synced -> undo not allowed
@@ -156,6 +164,6 @@ export class SyncEngine {
       if (o.status === 'failed') await tx.store.put({ ...o, status: 'pending', attempts: 0, next_at: 0 });
     }
     await tx.done;
-    await this.emit();
+    void this.emit();
   }
 }

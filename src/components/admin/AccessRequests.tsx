@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Btn, ErrorBox, card } from '../ui';
 import { usePrefs } from '../Prefs';
 import { supabase } from '@/lib/supabase';
+import { usePolling } from '@/lib/usePolling';
 import { roleLabel } from '@/lib/i18n';
 import type { Branch, Role } from '@/lib/types';
 
@@ -22,11 +23,7 @@ export function AccessRequests({ branches, onApproved }: { branches: Branch[]; o
     const { data } = await supabase.from('access_requests').select('id,email,name,requested_at').eq('status', 'pending').order('requested_at');
     setReqs((data ?? []) as Req[]);
   }, []);
-  useEffect(() => {
-    void load();
-    const id = setInterval(() => void load(), 20_000);
-    return () => clearInterval(id);
-  }, [load]);
+  usePolling(load, 30_000);
 
   if (reqs.length === 0) return null;
 
