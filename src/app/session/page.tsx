@@ -24,6 +24,7 @@ import { PerformanceCard } from '@/components/session/PerformanceCard';
 import { downloadWorkbook } from '@/lib/excel';
 import { downloadMinutesPdf } from '@/lib/minutes';
 import { usePolling } from '@/lib/usePolling';
+import { memoGet, memoSet } from '@/lib/memo';
 import type { ResultRow } from '@/lib/calc';
 
 export default function SessionPage() {
@@ -44,8 +45,8 @@ function SessionView() {
   const { t } = usePrefs();
   const { profile } = useAuth();
   const router = useRouter();
-  const [sess, setSess] = useState<Sess | null>(null);
-  const [rows, setRows] = useState<ResultRow[]>([]);
+  const [sess, setSess] = useState<Sess | null>(() => (id ? memoGet<Sess>(`sess:${id}`) ?? null : null));
+  const [rows, setRows] = useState<ResultRow[]>(() => (id ? memoGet<ResultRow[]>(`rows:${id}`) ?? [] : []));
   const [tab, setTab] = useState<Tab>('dash');
   const [err, setErr] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -64,8 +65,11 @@ function SessionView() {
     const { data, error } = await supabase.from('sessions').select('id,branch_id,session_date,day_no,status,current_round,branches(name)').eq('id', id).single();
     if (error) return setErr(error.message);
     setSess(data as unknown as Sess);
+    memoSet(`sess:${id}`, data);
     try {
-      setRows(await fetchResults(id));
+      const fresh = await fetchResults(id);
+      memoSet(`rows:${id}`, fresh);
+      setRows(fresh);
       setErr(null);
     } catch (e) {
       setErr((e as Error).message);
@@ -79,7 +83,9 @@ function SessionView() {
   const refreshRows = useCallback(async () => {
     if (!id) return;
     try {
-      setRows(await fetchResults(id));
+      const fresh = await fetchResults(id);
+      memoSet(`rows:${id}`, fresh);
+      setRows(fresh);
       lastRows.current = Date.now();
     } catch { /* keep the previous rows */ }
   }, [id]);

@@ -3,32 +3,46 @@ import { normalizeRow, type ResultRow } from './calc';
 
 const PAGE = 1000;
 
+const WAVE = 4; // pages asked at the same time (the server's answer time is mostly waiting, so 4 at once is ~4x quicker)
+
+/** Pages of PAGE rows, asked WAVE at a time, in order. A short page ends the list. */
+async function pagedInWaves<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let wave = 0; ; wave += WAVE) {
+    const pages = await Promise.all(
+      Array.from({ length: WAVE }, (_, k) => {
+        const from = (wave + k) * PAGE;
+        return build(from, from + PAGE - 1);
+      }),
+    );
+    let done = false;
+    for (const { data, error } of pages) {
+      if (error && /range not satisfiable/i.test(error.message)) {
+        done = true; // asked past the end of the list
+        break;
+      }
+      if (error) throw new Error(error.message);
+      const rows = (data ?? []) as T[];
+      out.push(...rows);
+      if (rows.length < PAGE) {
+        done = true;
+        break;
+      }
+    }
+    if (done) return out;
+  }
+}
+
 /** session_results via RPC, paged (PostgREST caps responses at 1000 rows). Ordered so pages never shuffle. */
 export async function fetchResults(sessionId: string): Promise<ResultRow[]> {
-  const out: ResultRow[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .rpc('session_results', { p_session: sessionId })
-      .order('product_id', { ascending: true })
-      .range(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as Record<string, unknown>[];
-    out.push(...rows.map(normalizeRow));
-    if (rows.length < PAGE) break;
-  }
-  return out;
+  const rows = await pagedInWaves<Record<string, unknown>>((from, to) =>
+    supabase.rpc('session_results', { p_session: sessionId }).order('product_id', { ascending: true }).range(from, to),
+  );
+  return rows.map(normalizeRow);
 }
 
 export async function fetchAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await build(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as T[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-  return out;
+  return pagedInWaves<T>(build);
 }
 
 export interface RawCount {

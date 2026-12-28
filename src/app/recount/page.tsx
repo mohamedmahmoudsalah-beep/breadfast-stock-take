@@ -9,6 +9,7 @@ import { useSync } from '@/components/SyncProvider';
 import { CameraScanner } from '@/components/CameraScanner';
 import { PersonGate } from '@/components/PersonGate';
 import { usePolling } from '@/lib/usePolling';
+import { qtyTooBig } from '@/lib/limits';
 import { usePerson } from '@/components/PersonProvider';
 import { Btn, ErrorBox, ProgressBar, card, fmt } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
@@ -77,10 +78,28 @@ function Recount() {
   );
 
   // works offline: session + list come from the device cache; locks/progress only refresh when online
+  const painted = useRef(false);
   const poll = useCallback(async () => {
     if ((!branchId && !sessionId) || !db) return;
     const skey = sessionId ? `session:id:${sessionId}` : `session:${branchId}`;
     let s: Sess | null | undefined;
+    if (!painted.current) {
+      // first run of this visit: show the Check list from the device at once (the round's list never changes), refresh after
+      painted.current = true;
+      const c = await getMeta<Sess | null>(db, skey);
+      if (c) {
+        setSession(c);
+        if (c.current_round >= 2) {
+          const l = await getMeta<RecountItem[]>(db, `recount:${c.id}:${c.current_round}`);
+          if (l) {
+            roundRef.current = `${c.id}:${c.current_round}`;
+            setItems(l);
+            setDone(new Set(await localDone(c.id, c.current_round)));
+            setLoaded(true);
+          }
+        }
+      }
+    }
     if (navigator.onLine) {
       let sq = supabase.from('sessions').select('id,current_round,status');
       sq = sessionId ? sq.eq('id', sessionId) : sq.eq('branch_id', branchId as string).eq('status', 'open').order('created_at', { ascending: false }).limit(1);
@@ -343,6 +362,11 @@ function ItemScreen({ sessionId, personId, item, online, onSave, onCancel }: { s
     if (qty.trim() === '' || !Number.isFinite(n) || n < 0) {
       feedbackFail();
       return setErr(t('اكتب كمية صحيحة.'));
+    }
+    if (qtyTooBig(n)) {
+      feedbackFail();
+      setQty('');
+      return setErr(t('الكمية كبيرة أوي (أكتر من 50,000). غالباً الباركود دخل في خانة الكمية. امسحها واكتب الكمية الصح.'));
     }
     onSave(n);
   }

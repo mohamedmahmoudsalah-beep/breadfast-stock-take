@@ -387,6 +387,17 @@ select pg_temp.ok('slimmer counts table: only the indexes the queries use', not 
 
 select pg_temp.ok('ping works for the keep-alive (no login) and returns nothing private', pg_temp.anon('ping()') = '1');
 
+-- 0014: the admin can read each person's PIN
+select pg_temp.ok('admin sees the PIN of every person', pg_temp.run(:'adm', $$(select string_agg(name || ':' || coalesce(pin, '?'), ',' order by name) from list_counter_people('00000000-0000-0000-0000-00000000001d'))$$) = 'Ali:4321,Sara:5678' or pg_temp.run(:'adm', $$(select string_agg(name || ':' || coalesce(pin, '?'), ',' order by name) from list_counter_people('00000000-0000-0000-0000-00000000001d'))$$) = 'Ali:4321');
+select pg_temp.ok('a counter cannot read PINs', pg_temp.run('dave@x.com', $$(select count(*) from list_counter_people('00000000-0000-0000-0000-00000000001d'))$$) like 'ERR:%');
+select pg_temp.ok('devices still get only the hash (my_people has no PIN column)', not exists (select 1 from information_schema.parameters where specific_schema = 'public' and specific_name like 'my_people%' and parameter_name = 'pin'));
+insert into counter_people(user_id, name, pin_hash) values ('00000000-0000-0000-0000-00000000001d', 'OldHash', encode(sha256(convert_to('00000000-0000-0000-0000-00000000001d:2468', 'utf8')), 'hex'));
+create temp table rec as select public.recover_person_pins() as n;
+select pg_temp.ok('PINs of people added before this migration are recovered (4-5 digits)', (select n from rec) >= 1 and (select pin from counter_people where name = 'OldHash') = '2468');
+create temp table spp as select pg_temp.run(:'adm', format($$set_person_pin(%L, '9753')$$, (select id from counter_people where name = 'OldHash'))) as r;
+select pg_temp.ok('a PIN change shows up for the admin', (select r from spp) not like 'ERR:%' and (select pin from counter_people where name = 'OldHash') = '9753');
+delete from counter_people where name = 'OldHash';
+
 -- delete a branch
 insert into branches(id, name) values ('00000000-0000-0000-0000-0000000000ba', 'EmptyBranch');
 insert into users(id, email, name, role) values ('00000000-0000-0000-0000-0000000000ad', 'adm2@x.com', 'Adm2', 'admin');

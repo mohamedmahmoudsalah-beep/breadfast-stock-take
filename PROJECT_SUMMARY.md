@@ -26,7 +26,7 @@ admin / accountant / counter. Super Admin ثابت: mohamed.mahmoudsalah@breadfa
 - 0007: `access_requests` (طابور الموافقة: `request_access`, `approve_request`, `reject_request`)، `count_schedules` + `start_session_from_schedule`، `sessions.day_no`، `counter_performance`، `app_settings` (باسورد المسح مخزّن SHA-256)، `set_wipe_password`، `round_items.dir`، القفل 5 دقايق.
 - 0008: تعديل ALL DATA (`edit_system_qty`, `edit_counted_qty`)، `counts.is_admin_edit` (تعديلات الأدمن مش بتتحسب شغل جارد)، `delete_user`، FKs المستخدمين بقت `on delete set null`، و`wipe_session` (بيمسح الجلسة كلها من غير أي أرشيف).
 - 0009: `counter_people` (أكتر من شخص على إيميل واحد: اسم + PIN، الـ PIN متخزن sha256 بـ `<user id>:<pin>`)، `counts/unknown_barcodes.person_id`، RPCs: `add_counter_person`, `set_person_pin`, `remove_counter_person`, `list_counter_people`, `my_people`. الهوية (مين جرد/القفل/التعارض/الأداء) بقت `coalesce(person_id, counter_id)`. `claim_item/release_item/recount_state` ليهم `p_person` اختياري. **وفيه إصلاح**: تسجيل "باركود غير معروف" كان بيفشل من 0008 (الـ trigger بيكتب `is_admin_edit` على جدول مالوش العمود).
-- اختبار الـ DB: `bash supabase/tests/run.sh` بيعمل Postgres مؤقت + stub لـ `auth.jwt()/auth.uid()` + يطبّق كل الـ migrations + يشغّل `full.sql`؛ كل سطر PASS أو FAIL (آخر نتيجة 190/190).
+- اختبار الـ DB: `bash supabase/tests/run.sh` بيعمل Postgres مؤقت + stub لـ `auth.jwt()/auth.uid()` + يطبّق كل الـ migrations + يشغّل `full.sql`؛ كل سطر PASS أو FAIL (آخر نتيجة 195/195).
 
 ## الشاشات
 - `/count` الجرد: لو الإيميل عليه أشخاص (من `/admin/users` زرار 👥) لازم الجارد يكتب الـ PIN الأول والاسم بيظهر ويتسجل. خانة باركود كاملة فوق (الرقم بيفضل ظاهر وانت بتكتب الكمية)، تحتها كاميرا + كتابة، تحتهم الكمية. كاميرا بتقرا كل الباركودات (EAN/UPC/Code128… + QR) بالـ BarcodeDetector أو ZXing، 1080p، فلاش. UPC/EAN بيتطابقوا.
@@ -93,6 +93,12 @@ admin / accountant / counter. Super Admin ثابت: mohamed.mahmoudsalah@breadfa
 | الإيقاف | بعد أسبوع من غير نشاط (الاستعادة من لوحة Supabase) | بين الفترات ~شهرين ← استخدم `keepalive/` |
 | النسخ الاحتياطي | مفيش على المجاني | صدّر Excel + محضر PDF لكل جلسة |
 
+## تحديثات الدفعة 10
+- migration `0014`: الأدمن بيشوف **الـ PIN** جنب كل اسم في شاشة 👥 (`counter_people.pin`، بيتقرأ بـ `list_counter_people` للأدمن بس؛ الأجهزة لسه بتاخد الـ hash بس). الأسماء القديمة (PIN من 4–5 أرقام) اتسترجعت من الـ hash، وغير كده بيظهر "غيّر الـ PIN مرة".
+- السكان بالـ PDA: اتشال زرار "كتابة". خانة الباركود دايماً بتاخد السكان من أول ما الشاشة تفتح (مش بتفتح الكيبورد من نفسها)، وأي حرف سكانر بييجي والتركيز ضايع بيروح لخانة الباركود، وسكان وقع في خانة الكمية بيتعامل كباركود.
+- **حد الكمية 50,000** (`lib/limits.ts`) في الجرد وCheck: أكبر من كده بيتمنع برسالة.
+- السرعة بين الصفحات: الجرد وCheck وشاشة الـ PIN بيفتحوا من نسخة الجهاز على طول وبيتحدّثوا بعدين، والجلسات وتفاصيل الجلسة بتفتح بآخر بيانات معروفة (`lib/memo.ts`)، وتحميل نتايج الجلسة الكبيرة بقى 4 صفحات في نفس الوقت.
+
 ## الحالة
-كل اللي فوق متنفّذ ومتختبر (tsc، next build، 115 اختبار وحدة، 190 اختبار DB، `wrangler deploy --dry-run`).
-المتبقي عندي: تشغيل migrations 0006→0013 على Supabase، إعداد Google OAuth، تجربة حقيقية بالـ PDA والكاميرا والأوفلاين على موبايل، ومراجعة الافتراضات فوق.
+كل اللي فوق متنفّذ ومتختبر (tsc، next build، 120 اختبار وحدة، 195 اختبار DB، `wrangler deploy --dry-run`).
+المتبقي عندي: تشغيل migrations 0006→0014 على Supabase، إعداد Google OAuth، تجربة حقيقية بالـ PDA والكاميرا والأوفلاين على موبايل، ومراجعة الافتراضات فوق.

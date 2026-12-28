@@ -66,6 +66,13 @@ export function PersonProvider({ children }: { children: React.ReactNode }) {
       const cached = await getMeta<StoredPerson[]>(db, `people:${userId}`);
       if (cancelled) return;
       let list: StoredPerson[] | null = cached ?? null;
+      if (list) {
+        // the screen opens with the device's copy; the server's answer only refreshes it (a removed person is dropped then)
+        setPeople(list);
+        setStatus('ready');
+        const saved0 = readSaved(userId);
+        setPerson(saved0 && list.some((p) => p.id === saved0.id) ? saved0 : null);
+      }
       if (navigator.onLine) {
         const { data, error } = await supabase.rpc('my_people');
         if (cancelled) return;

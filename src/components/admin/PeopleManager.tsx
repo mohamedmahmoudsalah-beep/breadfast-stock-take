@@ -10,6 +10,8 @@ interface PersonRow {
   id: string;
   user_id: string;
   name: string;
+  /** null for people added long ago whose PIN could not be recovered: set a new one */
+  pin: string | null;
 }
 
 const explain = (m: string) =>
@@ -93,7 +95,14 @@ export function PeopleManager({ user, onClose, onChanged }: { user: UserRow; onC
             {people.map((p) => (
               <li key={p.id} className="space-y-2 p-3">
                 <div className="flex items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate text-lg font-bold">{p.name}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-lg font-bold">{p.name}</p>
+                    {p.pin ? (
+                      <p className="text-sm text-ink/70">PIN: <span dir="ltr" className="select-all rounded-lg bg-brand-50 px-2 py-0.5 text-base font-extrabold tracking-widest text-brand">{p.pin}</span></p>
+                    ) : (
+                      <p className="text-xs font-semibold text-amber-700">PIN غير ظاهر. دوس "PIN" وغيّره مرة واحدة عشان يبان.</p>
+                    )}
+                  </div>
                   <button onClick={() => { setEditing(editing === p.id ? null : p.id); setNewPin(''); setErr(null); }} className="h-11 rounded-xl bg-mist px-3 text-sm font-bold">PIN</button>
                   <button onClick={() => void remove(p)} aria-label="delete" className="h-11 rounded-xl bg-red-50 px-3 font-bold text-red-700">🗑</button>
                 </div>

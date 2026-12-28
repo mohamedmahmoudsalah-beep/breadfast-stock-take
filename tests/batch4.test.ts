@@ -176,3 +176,45 @@ describe('barcode hints', () => {
     expect(diffBarcode('60010000000111', '6001000000011').head.length).toBeGreaterThan(8); // extra digit in the scan
   });
 });
+
+import { fetchAll } from '@/lib/results';
+describe('paged downloads in waves', () => {
+  const all = Array.from({ length: 4500 }, (_, i) => ({ n: i }));
+  const build = (calls: number[]) => (from: number, to: number) => {
+    calls.push(from);
+    return Promise.resolve({ data: all.slice(from, to + 1), error: null });
+  };
+  it('returns every row once, in order', async () => {
+    const calls: number[] = [];
+    const rows = await fetchAll<{ n: number }>(build(calls));
+    expect(rows).toHaveLength(4500);
+    expect(rows.every((r, i) => r.n === i)).toBe(true);
+  });
+  it('asks 4 pages at a time (4500 rows = 5 pages: two waves, not five round trips)', async () => {
+    const calls: number[] = [];
+    await fetchAll(build(calls));
+    expect(calls.slice(0, 4)).toEqual([0, 1000, 2000, 3000]);
+    expect(calls.length).toBe(8);
+  });
+  it('treats "range not satisfiable" past the end as the end', async () => {
+    const rows = await fetchAll<{ n: number }>((from, to) =>
+      from >= 2000 ? Promise.resolve({ data: null, error: { message: 'Requested range not satisfiable' } }) : Promise.resolve({ data: all.slice(from, to + 1), error: null }),
+    );
+    expect(rows).toHaveLength(2000);
+  });
+  it('a real error is thrown', async () => {
+    await expect(fetchAll(() => Promise.resolve({ data: null, error: { message: 'boom' } }))).rejects.toThrow('boom');
+  });
+});
+
+import { MAX_QTY, qtyTooBig } from '@/lib/limits';
+describe('quantity guard', () => {
+  it('a barcode typed into the quantity box is refused, a real quantity is not', () => {
+    expect(MAX_QTY).toBe(50000);
+    expect(qtyTooBig(6001234567890)).toBe(true);
+    expect(qtyTooBig(50001)).toBe(true);
+    expect(qtyTooBig(50000)).toBe(false);
+    expect(qtyTooBig(12.5)).toBe(false);
+    expect(qtyTooBig(0)).toBe(false);
+  });
+});

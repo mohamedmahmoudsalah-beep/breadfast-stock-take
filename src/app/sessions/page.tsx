@@ -8,6 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { usePrefs } from '@/components/Prefs';
 import { Btn, ErrorBox, card, today } from '@/components/ui';
 import { supabase } from '@/lib/supabase';
+import { memoGet, memoSet } from '@/lib/memo';
 import type { Branch } from '@/lib/types';
 import { dateLabel } from '@/lib/export';
 
@@ -25,24 +26,31 @@ function Sessions() {
   const { t } = usePrefs();
   const router = useRouter();
   const { profile } = useAuth();
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<Row[]>(() => memoGet<Row[]>(`sessions:${today()}`) ?? []);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('');
   const [date, setDate] = useState(today());
   const [day, setDay] = useState(1);
   const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !memoGet(`sessions:${today()}`));
 
   const [fDate, setFDate] = useState(today()); // the day filter ('' = every day), starts on today
   const [fBranch, setFBranch] = useState('');
   const [fStatus, setFStatus] = useState<'' | 'open' | 'closed'>('');
 
   const load = useCallback(async () => {
+    const hit = memoGet<Row[]>(`sessions:${fDate}`);
+    if (hit) {
+      setRows(hit); // last known list at once, the fresh one replaces it
+      setLoading(false);
+    }
     let q = supabase.from('sessions').select('id,branch_id,session_date,day_no,status,current_round,branches(name)').order('session_date', { ascending: false }).order('created_at', { ascending: false }).limit(300);
     if (fDate) q = q.eq('session_date', fDate);
     const [s, b] = await Promise.all([q, supabase.from('branches').select('id,name,active').eq('active', true).order('name')]);
     if (s.error) setErr(s.error.message);
-    setRows((s.data ?? []) as unknown as Row[]);
+    const fresh = (s.data ?? []) as unknown as Row[];
+    memoSet(`sessions:${fDate}`, fresh);
+    setRows(fresh);
     const bl = (b.data ?? []) as Branch[];
     setBranches(bl);
     setBranchId((cur) => cur || bl[0]?.id || '');

@@ -16,6 +16,7 @@ import { catalogSize, lookupLocal, syncCatalog } from '@/lib/catalog';
 import { fetchCatalogPage } from '@/lib/catalogRemote';
 import { feedbackFail, feedbackOk } from '@/lib/feedback';
 import { usePolling } from '@/lib/usePolling';
+import { qtyTooBig } from '@/lib/limits';
 import { BURST_IDLE_MS, BurstDetector, isEnterKey, isTabKey, splitTerminator } from '@/lib/scanner';
 import type { Branch } from '@/lib/types';
 import { dateLabel } from '@/lib/export';
@@ -154,6 +155,8 @@ function CountScreen() {
   const loadSession = useCallback(async () => {
     if (!db || (!branchId && !sessionId)) return;
     const key = sessionId ? `session:id:${sessionId}` : `session:${branchId}`;
+    const known = (await getMeta<SessionInfo | null>(db, key)) ?? null;
+    if (known) setSession((cur) => cur ?? known); // open at once with what the phone knows, then refresh below
     if (navigator.onLine) {
       let q = supabase.from('sessions').select('id,branch_id,current_round,status,session_date,day_no,branches(name)');
       q = sessionId ? q.eq('id', sessionId) : q.eq('branch_id', branchId as string).eq('status', 'open').order('created_at', { ascending: false }).limit(1);
@@ -344,7 +347,6 @@ function Scanner({
   const [unknown, setUnknown] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [camera, setCamera] = useState(false);
-  const [kbd, setKbd] = useState(false);
   const [mine, setMine] = useState<MyCount[]>([]);
   const [queued, setQueued] = useState<Set<string>>(new Set());
   const round = session.current_round;
@@ -360,12 +362,21 @@ function Scanner({
     void refreshMine();
   }, [refreshMine, pending]);
 
-  useEffect(() => {
-    setKbd(ls.get('bf_kbd') === '1');
+  // The barcode box is a normal text box, so a PDA's scanner types into it straight away (no "typing" button needed).
+  // Focusing it from code must not pop the on-screen keyboard up, so it is briefly read-only while it takes the focus;
+  // tapping the box yourself opens the keyboard as usual.
+  const focusBarcode = useCallback(() => {
+    const el = barcodeRef.current;
+    if (!el) return;
+    el.readOnly = true;
+    el.focus();
+    setTimeout(() => {
+      el.readOnly = false;
+    }, 40);
   }, []);
   useEffect(() => {
-    barcodeRef.current?.focus();
-  }, []);
+    focusBarcode();
+  }, [focusBarcode]);
 
   // the cursor goes to the quantity box the moment a product (or an unknown barcode) is on screen — not after a network call
   useEffect(() => {
@@ -386,7 +397,7 @@ function Scanner({
     setUnknown(null);
     setMode('add');
     setErr(null);
-    setTimeout(() => barcodeRef.current?.focus(), 0);
+    setTimeout(() => focusBarcode(), 0);
   }
 
   // A scan must never wait for the network. The product is found in the phone's own catalog, the quantity box gets the
@@ -458,6 +469,12 @@ function Scanner({
       feedbackFail();
       return;
     }
+    if (qtyTooBig(q)) {
+      setErr(t('الكمية كبيرة أوي (أكتر من 50,000). غالباً الباركود دخل في خانة الكمية. امسحها واكتب الكمية الصح.'));
+      setQty('');
+      feedbackFail();
+      return;
+    }
     const op_id = crypto.randomUUID();
     await engine.enqueue(
       {
@@ -481,6 +498,11 @@ function Scanner({
     if (!unknown || !engine) return;
     const q = Number(qty.replace(',', '.'));
     if (qty.trim() === '' || !Number.isFinite(q) || q < 0) return setErr(t('اكتب كمية صحيحة.'));
+    if (qtyTooBig(q)) {
+      setQty('');
+      feedbackFail();
+      return setErr(t('الكمية كبيرة أوي (أكتر من 50,000). غالباً الباركود دخل في خانة الكمية. امسحها واكتب الكمية الصح.'));
+    }
     const op_id = crypto.randomUUID();
     await engine.enqueue({
       op_id,
@@ -508,11 +530,6 @@ function Scanner({
   const canUndo = latest && queued.has(latest.op_id);
 
   const qtyReady = !!found || !!unknown;
-  const toggleKbd = () => {
-    ls.set('bf_kbd', kbd ? '0' : '1');
-    setKbd(!kbd);
-    barcodeRef.current?.focus();
-  };
   // ---- reading a scan: whatever way the scanner ends it (Enter, Tab, a line break in the text, or no ending at all) ----
   const burst = useRef(new BurstDetector());
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -550,6 +567,50 @@ function Scanner({
     return () => el.removeEventListener('beforeinput', h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onScan]);
+  // If the focus was lost (a tap on the page, the camera closing...), a scanner would type into nothing. Printable keys that
+  // arrive while no field is focused are sent to the barcode box instead, and Enter finishes the scan.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (camera || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tgt = e.target as HTMLElement | null;
+      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+      const el = barcodeRef.current;
+      if (!el) return;
+      if (e.key.length === 1) {
+        e.preventDefault();
+        const fresh = codeRef.current === lastCommit.current.code; // the previous scan is still on screen: start a new one
+        focusBarcode();
+        el.value = (fresh ? '' : codeRef.current) + e.key;
+        el.setSelectionRange(el.value.length, el.value.length);
+        onCodeChange(el.value);
+      } else if (isEnterKey(e) && codeRef.current && codeRef.current !== lastCommit.current.code) {
+        e.preventDefault();
+        commitCode(codeRef.current);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, onScan]);
+
+  // A scan that lands in the QUANTITY box (focus was there) is a barcode, not a quantity: scanners type fast and long.
+  const qtyBurst = useRef(new BurstDetector());
+  const qtyIdle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onQtyChange = (value: string) => {
+    setQty(value);
+    if (qtyIdle.current) clearTimeout(qtyIdle.current);
+    const { text, ended } = splitTerminator(value);
+    qtyBurst.current.push(Date.now());
+    const looksScanned = text.length >= 6 && /^[0-9A-Za-z]+$/.test(text) && (ended || qtyBurst.current.isScan(text.length));
+    if (!looksScanned) return;
+    const move = () => {
+      qtyBurst.current.reset();
+      setQty('');
+      commitCode(text);
+    };
+    if (ended) move();
+    else qtyIdle.current = setTimeout(move, BURST_IDLE_MS);
+  };
   const submit = () => void (unknown ? saveUnknown() : save());
 
   return (
@@ -578,7 +639,8 @@ function Scanner({
             }
           }}
           onFocus={(e) => e.currentTarget.select()} /* the next scan replaces the old number */
-          inputMode={kbd ? 'text' : 'none'}
+          inputMode="text"
+          enterKeyHint="done"
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
@@ -588,11 +650,8 @@ function Scanner({
           className="h-14 w-full rounded-xl border-2 border-brand/40 px-4 text-start text-xl font-bold outline-none focus:border-brand focus:ring-4 focus:ring-brand/20"
         />
 
-        {/* 2) camera + typing, right under it */}
-        <div className="grid grid-cols-2 gap-2">
-          <Btn className="h-14 text-lg" onClick={() => setCamera(true)}>📷 {t('كاميرا')}</Btn>
-          <Btn variant={kbd ? 'primary' : 'soft'} className="h-14 text-lg" onClick={toggleKbd} aria-pressed={kbd}>⌨️ {t('كتابة')}</Btn>
-        </div>
+        {/* 2) camera, right under it */}
+        <Btn className="h-14 w-full text-lg" onClick={() => setCamera(true)}>📷 {t('كاميرا')}</Btn>
 
         {/* 3) what was found + quantity */}
         {found ? (
@@ -635,7 +694,7 @@ function Scanner({
           ref={qtyRef}
           value={qty}
           disabled={!qtyReady}
-          onChange={(e) => setQty(e.target.value)}
+          onChange={(e) => onQtyChange(e.target.value)}
           onKeyDown={(e) => {
             if (isEnterKey(e.nativeEvent)) {
               e.preventDefault();

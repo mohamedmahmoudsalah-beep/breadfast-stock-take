@@ -335,4 +335,5 @@ export const en: Record<string, string> = {
   "رقمين مقلوبين": "Two digits swapped",
   "رقم مختلف": "One digit different",
   "باركودات قريبة من": "Barcodes close to",
+  "الكمية كبيرة أوي (أكتر من 50,000). غالباً الباركود دخل في خانة الكمية. امسحها واكتب الكمية الصح.": "That quantity is too large (over 50,000). The barcode probably went into the quantity box. Clear it and type the right quantity.",
 };
